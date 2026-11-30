@@ -11,6 +11,8 @@
 | 路径 | 用途 |
 | --- | --- |
 | `scripts/` | 项目安装与启动脚本。 |
+| `docs/` | 项目系统设计文档。 |
+| `docs/aiops/` | AIOps 监控告警与数据源配置系统设计文档。 |
 | `backend/` | FastAPI 后端项目。 |
 | `backend/app/` | 后端应用包。 |
 | `backend/app/api/` | HTTP 接口与共用依赖。 |
@@ -46,6 +48,13 @@
 | `pyproject.toml` | 配置 pytest 测试目录和 Python 导入路径。 |
 | `requirements.txt` | 根目录运行依赖入口，引用后端运行依赖清单。 |
 | `requirements-dev.txt` | 根目录开发依赖入口，引用后端开发依赖清单。 |
+
+## AIOps 系统设计文档
+
+| 路径 | 用途 |
+| --- | --- |
+| `docs/aiops/README.md` | AIOps 系统设计文档索引及结构约束。 |
+| `docs/aiops/监控告警与数据源配置系统设计.md` | 监控告警模块（监控功能、告警功能）及设置（数据源配置）的系统设计。 |
 
 ## 脚本文件
 
