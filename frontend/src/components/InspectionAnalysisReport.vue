@@ -10,7 +10,10 @@ import { analysisSeverityLabel as severityLabel, analysisState, analysisStatusLa
 import type { AnalysisEvidence, AnalysisIssue, AnalysisResponse, RunStatus } from '@/types/inspections'
 
 const props = defineProps<{ taskId: string; taskStatus: RunStatus }>()
-const emit = defineEmits<{ activity: [] }>()
+const emit = defineEmits<{
+  activity: []
+  analysisChange: [response: AnalysisResponse | null]
+}>()
 const POLL_INTERVAL_MS = 2000
 const TERMINAL_POLL_COUNT = 5
 const response = ref<AnalysisResponse | null>(null)
@@ -172,6 +175,9 @@ watch(() => props.taskStatus, (status, previous) => {
 watch(() => response.value?.status, (status) => {
   if (status === 'queued' || status === 'running') emit('activity')
 })
+watch(() => loaded.value && !generating.value ? response.value : null, (result) => {
+  emit('analysisChange', result)
+}, { immediate: true })
 onUnmounted(() => {
   active = false
   session++

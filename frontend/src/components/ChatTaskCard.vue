@@ -9,6 +9,7 @@ import { hostProgressLabel, inspectionFailureReason, isActiveRun, runLabel, runS
 import { analysisState, analysisStatusLabel } from '@/components/inspectionAnalysisDisplay'
 import InspectionAnalysisReport from '@/components/InspectionAnalysisReport.vue'
 import type { AnalysisResponse, TaskDetail } from '@/types/inspections'
+import type { ExecutionState } from '@/types/executionStatus'
 import '@/styles/inspections.css'
 
 const props = defineProps<{ taskId: string }>()
@@ -25,6 +26,19 @@ const failedHosts = computed(() => task.value?.hosts.filter((host) => !isActiveR
 const analysis = ref<AnalysisResponse | null>(null)
 const analysisLoaded = ref(false)
 const analysisLoading = ref(false)
+const displayStatus = computed<{ label: string; state: ExecutionState | null } | null>(() => {
+  const status = task.value?.status
+  if (!status) return null
+  if (status !== 'completed') return { label: runLabel(status), state: runState(status) }
+  const current = analysisLoaded.value ? analysis.value : null
+  if (!current || (current.status === 'completed' && current.report === null)) {
+    return { label: '报告状态待确认', state: null }
+  }
+  if (current.status !== 'completed') {
+    return { label: `AI 报告${analysisStatusLabel(current.status)}`, state: analysisState(current.status) }
+  }
+  return { label: runLabel(status), state: runState(status) }
+})
 const reportExpanded = shallowRef(false)
 const reportContentId = `chat-report-${useId()}`
 const reportAvailable = computed(() => {
@@ -65,6 +79,12 @@ async function loadAnalysis() {
   } finally {
     if (active && current === analysisSequence) analysisLoading.value = false
   }
+}
+
+function updateExpandedAnalysis(result: AnalysisResponse | null): void {
+  if (!active || !reportExpanded.value || (result !== null && result.task_id !== props.taskId)) return
+  analysis.value = result
+  analysisLoaded.value = result !== null
 }
 
 function toggleReport(): void {
@@ -149,8 +169,8 @@ onUnmounted(() => {
     <template v-if="loaded && task">
       <div class="ai-card-heading">
         <strong>{{ task.name }}</strong>
-        <ElTag class="ui-execution-status" :data-execution-state="runState(task.status)" size="small">
-          {{ runLabel(task.status) }}
+        <ElTag v-if="displayStatus" class="ui-execution-status" :data-execution-state="displayStatus.state" role="status" size="small">
+          {{ displayStatus.label }}
         </ElTag>
       </div>
       <p class="ui-text-muted ui-execution-status" :data-execution-state="task.failed_hosts ? 'incomplete' : undefined">
@@ -183,7 +203,13 @@ onUnmounted(() => {
         <ElButton @click="router.push({ name: 'inspection-record-detail', params: { taskId: task.id } })">查看巡检记录</ElButton>
       </div>
       <div v-show="reportExpanded" :id="reportContentId" class="inspection-detail">
-        <InspectionAnalysisReport v-if="reportExpanded" :task-id="task.id" :task-status="task.status" @activity="emit('activity')" />
+        <InspectionAnalysisReport
+          v-if="reportExpanded"
+          :task-id="task.id"
+          :task-status="task.status"
+          @activity="emit('activity')"
+          @analysis-change="updateExpandedAnalysis"
+        />
       </div>
     </template>
     <p v-else-if="loading" class="ui-text-muted">正在读取任务...</p>
