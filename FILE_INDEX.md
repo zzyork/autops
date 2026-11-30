@@ -11,8 +11,9 @@
 | 路径 | 用途 |
 | --- | --- |
 | `scripts/` | 项目安装与启动脚本。 |
-| `docs/` | 项目系统设计文档。 |
-| `docs/aiops/` | AIOps 监控告警与数据源配置系统设计文档。 |
+| `docs/` | 项目 UI 规范与系统设计文档。 |
+| `docs/UI规范/` | 全局 UI 设计与开发规范。 |
+| `docs/系统设计文档/` | 系统功能与逻辑设计文档。 |
 | `backend/` | FastAPI 后端项目。 |
 | `backend/app/` | 后端应用包。 |
 | `backend/app/api/` | HTTP 接口与共用依赖。 |
@@ -42,19 +43,18 @@
 | `README.md` | 项目介绍、环境安装、启动、配置与使用说明。 |
 | `AGENTS.md` | 项目 AI 智能体工作约定。 |
 | `FILE_INDEX.md` | 仓库目录与文件用途索引。 |
-| `SECURITY.md` | 安全披露与敏感信息处理约定。 |
 | `opencode.json` | OpenCode 项目配置。 |
 | `main.py` | 兼容根目录 `uvicorn main:app` 启动方式的入口。 |
 | `pyproject.toml` | 配置 pytest 测试目录和 Python 导入路径。 |
 | `requirements.txt` | 根目录运行依赖入口，引用后端运行依赖清单。 |
 | `requirements-dev.txt` | 根目录开发依赖入口，引用后端开发依赖清单。 |
 
-## AIOps 系统设计文档
+## 项目规范与系统设计文档
 
 | 路径 | 用途 |
 | --- | --- |
-| `docs/aiops/README.md` | AIOps 系统设计文档索引及结构约束。 |
-| `docs/aiops/监控告警与数据源配置系统设计.md` | 监控告警模块（监控功能、告警功能）及设置（数据源配置）的系统设计。 |
+| `docs/UI规范/01_UI设计与开发规范.md` | 唯一正式 UI 规范，包含现有视觉基线、交互、可访问性、原型要求与交付清单。 |
+| `docs/系统设计文档/监控告警与数据源配置系统设计.md` | 监控告警模块（监控功能、告警功能）及设置（数据源配置）的系统设计；当前为待评审稿。 |
 
 ## 脚本文件
 
@@ -63,14 +63,6 @@
 | `scripts/start.bat` | Windows 环境准备与项目启动脚本。 |
 | `scripts/start.sh` | Linux/macOS 环境准备与项目启动脚本。 |
 | `scripts/run_dev.py` | 前后端开发服务的统一启动与进程管理。 |
-
-## 技术栈与界面专项
-
-| 路径 | 用途 |
-| --- | --- |
-| `profiles/Vue3前端技术栈规范.md` | Vue、TypeScript、Vite 与 Element Plus 专项规范。 |
-| `profiles/FastAPI技术栈规范.md` | FastAPI 技术栈专项规范。 |
-| `profiles/UI规范样板.md` | 本项目界面样式、交互与组件组合规范。 |
 
 ## 后端文件
 
