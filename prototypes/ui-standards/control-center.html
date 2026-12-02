@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f6f7">
+<title>autops · 智能运维控制中心候选</title>
+<style>
+/* 隔离视觉候选，不导入生产；颜色沿用上版候选，调整信息层级。
+   ponytail: 仅静态视觉与现代桌面浏览器导航验证；获批后复用正式 Vue 工作区。 */
+:root {
+  color-scheme: light;
+  --canvas: #f4f6f7; --surface: #fff; --text: #202d35; --secondary: #53636c;
+  --border: #dce3e6; --primary: #007b72; --primary-soft: #e8f5f2;
+  --danger: #b52e3e; --warning: #8a580d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 0.875rem/1.375rem "Open Sans","Helvetica Neue",Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif; font-variant-numeric: tabular-nums; }
+a { color: var(--primary); text-underline-offset: 4px; }
+a:hover { color: #005c55; }
+a:focus-visible, summary:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+a, summary, button { touch-action: manipulation; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h1 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+h3 { font-size: 0.875rem; line-height: 1.375rem; font-weight: 600; }
+small, .small { font-size: 0.75rem; line-height: 1.25rem; }
+.muted { color: var(--secondary); }
+.mono { font-family: "SFMono-Regular",Consolas,"Liberation Mono",monospace; }
+.skip { position: absolute; left: 240px; top: -80px; z-index: 5; padding: 8px 16px; background: white; }
+.skip:focus { top: 8px; }
+.top { height: 48px; padding: 0 16px 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; background: white; border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 1.125rem; font-weight: 700; }
+.mark { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--primary); color: white; font-size: 0.875rem; }
+.brand-label { margin-left: 16px; font-weight: 400; }
+.layout { display: grid; grid-template-columns: 220px minmax(0,1fr); min-height: calc(100dvh - 48px); }
+.sidebar { padding: 16px 12px; border-right: 1px solid var(--border); background: #fbfcfc; }
+.side-label { margin: 16px 12px 6px; color: var(--secondary); font-size: 0.75rem; }
+.side-item { display: block; padding: 7px 12px; min-height: 36px; color: var(--secondary); text-decoration: none; }
+.indent { padding-left: 28px; }
+.nav-overview { padding-left: 25px; border-left: 3px solid var(--primary); color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+.side-bottom { margin-top: 40px; padding: 12px; border-top: 1px solid var(--border); color: var(--secondary); font-size: 0.75rem; }
+.content { min-width: 0; }
+.tabs { height: 40px; display: flex; gap: 16px; padding-left: 16px; background: white; border-bottom: 1px solid var(--border); }
+.tabs a { display: flex; align-items: center; border-bottom: 2px solid transparent; color: var(--secondary); font-size: 0.75rem; text-decoration: none; }
+.tabs .overview-tab { border-color: var(--primary); color: var(--primary); }
+.tabs .incident-tab { display: none; }
+main { padding: 16px; }
+.page-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.situation { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; color: var(--secondary); }
+.situation strong { color: var(--text); font-weight: 600; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 16px; border-bottom: 1px solid var(--border); }
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; line-height: 1.25rem; white-space: nowrap; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.danger { color: var(--danger); }
+.warning { color: var(--warning); }
+.primary-incident { padding: 16px; border-left: 3px solid var(--danger); }
+.incident-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.incident-title { margin-top: 8px; font-size: 1.25rem; line-height: 1.75rem; }
+.incident-title a { color: var(--text); text-decoration: none; }
+.incident-title a:hover { text-decoration: underline; }
+.incident-meta { margin-top: 8px; color: var(--secondary); font-size: 0.75rem; }
+.judgment { max-width: 760px; margin: 16px 0; }
+.judgment p { margin-top: 4px; }
+.incident-bottom { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.button { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 4px 16px; border: 1px solid var(--primary); border-radius: 4px; background: var(--primary); color: white; text-decoration: none; white-space: nowrap; }
+.button:hover { background: #005c55; color: white; }
+.other-event { display: grid; grid-template-columns: minmax(0,1fr) 100px 140px; gap: 16px; align-items: center; padding: 16px 16px; border-top: 1px solid var(--border); }
+.other-event p { margin-top: 4px; }
+.panel-note { padding: 8px 16px; border-top: 1px solid var(--border); }
+.support { margin-top: 16px; border-top: 1px solid var(--border); }
+summary { cursor: pointer; padding: 16px 0; color: var(--secondary); }
+summary:hover { color: var(--primary); }
+.support-content { padding: 8px 0 16px; }
+.support-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; }
+.support-content h3 { margin-bottom: 8px; }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.75rem; }
+caption { text-align: left; color: var(--secondary); padding: 0 0 8px; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { color: var(--secondary); font-weight: 400; }
+.chart { display: block; width: 100%; height: 136px; margin: 16px 0 8px; }
+.chart-labels { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--secondary); }
+.detail-page { display: none; }
+.detail-page:is(:target,:has(:target)) { display: block; }
+.skip-incident, .view-incident, .tabs .view-incident { display: none; }
+body:has(#incident:target,#operations:target) .overview-page,
+body:has(#incident:target,#operations:target) .skip-overview,
+body:has(#incident:target,#operations:target) .view-overview { display: none; }
+body:has(#incident:target,#operations:target) .skip-incident,
+body:has(#incident:target,#operations:target) .view-incident { display: block; }
+body:has(#incident:target,#operations:target) .tabs .view-incident { display: flex; }
+body:has(#incident:target,#operations:target) .incident-tab { color: var(--primary); border-color: var(--primary); }
+body:has(#incident:target,#operations:target) .nav-incident { padding-left: 25px; border-left: 3px solid var(--primary); color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+.detail-intro { margin-bottom: 16px; }
+.detail-intro h1 { margin-top: 8px; }
+.detail-intro p { margin-top: 8px; }
+.reading-step { display: grid; grid-template-columns: 136px minmax(0,1fr); gap: 16px; margin: 0 16px; padding: 16px 0; }
+.reading-step + .reading-step { border-top: 1px solid var(--border); }
+.step-label { display: flex; align-items: baseline; gap: 12px; }
+.step-label span { color: var(--secondary); font-size: 0.75rem; }
+.reading-body { max-width: 800px; }
+.reading-body > p + p { margin-top: 8px; }
+.reading-body h3 { margin: 8px 0; font-size: 1rem; line-height: 1.5rem; }
+.next-step { background: var(--primary-soft); padding: 16px; border-radius: 4px; }
+.execution { margin-top: 8px; }
+.execution summary { padding: 8px 0; color: var(--primary); }
+.steps { padding: 0; list-style: none; }
+.steps li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.facts { display: grid; grid-template-columns: 136px minmax(0,1fr); gap: 8px 16px; }
+.facts dt { color: var(--secondary); }
+.timeline { margin: 0; padding-left: 20px; }
+.timeline li { padding: 4px 0; }
+.timeline time { display: inline-block; margin-right: 16px; color: var(--secondary); }
+button { min-height: 32px; padding: 4px 16px; font: inherit; border: 1px solid #7d8898; border-radius: 4px; }
+button:disabled { cursor: not-allowed; color: var(--secondary); background: #f4f6f7; }
+.review { margin-top: 16px; font-size: 0.75rem; color: var(--secondary); }
+.review summary { padding: 8px 0; }
+.review p { max-width: 900px; margin-top: 8px; }
+[id] { scroll-margin-top: 16px; }
+@media (max-width: 1279px) {
+  .other-event { grid-template-columns: minmax(0,1fr) 96px 112px; gap: 16px; }
+  .support-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .reading-step { grid-template-columns: 112px minmax(0,1fr); gap: 16px; }
+}
+</style>
+</head>
+<body>
+<a class="skip skip-overview" href="#overview">跳到监控总览</a>
+<a class="skip skip-incident" href="#incident">跳到故障详情</a>
+<header class="top">
+  <div class="brand" translate="no"><span class="mark" aria-hidden="true">a.</span>autops <span class="brand-label small muted">智能运维控制中心</span></div>
+  <span class="small muted">视觉候选 · 示例快照 2026-12-02 13:40 CST</span>
+</header>
+<div class="layout">
+<aside class="sidebar" aria-label="控制台导航示意">
+  <div class="side-label">工作空间</div><span class="side-item">AI 对话</span>
+  <div class="side-label">资产管理</div><span class="side-item indent">主机管理</span>
+  <div class="side-label">巡检管理</div><span class="side-item indent">巡检任务</span><span class="side-item indent">巡检记录</span>
+  <div class="side-label">监控与故障</div>
+  <a class="side-item indent nav-overview view-overview" href="#overview" aria-current="page">监控总览</a>
+  <a class="side-item indent view-incident" href="#overview">监控总览</a>
+  <span class="side-item indent">告警中心</span>
+  <a class="side-item indent view-overview" href="#incident">故障事件</a>
+  <a class="side-item indent nav-incident view-incident" href="#incident" aria-current="page">故障事件</a>
+  <div class="side-label">配置管理</div><span class="side-item indent">模型配置</span><span class="side-item indent">监控接入</span>
+  <div class="side-bottom">隔离原型 · 固定示例数据<br>仅总览与首条事件可导航</div>
+</aside>
+<div class="content">
+<nav class="tabs" aria-label="原型页面">
+  <a class="overview-tab view-overview" href="#overview" aria-current="page">监控总览</a>
+  <a class="view-incident" href="#overview">监控总览</a>
+  <a class="incident-tab view-incident" href="#incident" aria-current="page">故障详情 · INC-0241</a>
+</nav>
+<main>
+<section id="incident" class="detail-page" tabindex="-1" aria-labelledby="detail-title">
+  <header class="detail-intro">
+    <a class="small" href="#overview">← 返回监控总览</a>
+    <h1 id="detail-title">生产 Web 主机资源异常</h1>
+    <p class="small muted"><span class="badge danger">严重 · 活跃</span>　<span class="mono">INC-0241</span> · 首次发现 13:32 · 影响 2 台主机</p>
+  </header>
+  <div class="panel">
+    <section class="reading-step" aria-labelledby="problem-title">
+      <div class="step-label"><span>01</span><h2 id="problem-title">出了什么问题</h2></div>
+      <div class="reading-body"><p>两台生产 Web 主机的资源占用持续偏高，已关联 3 条告警。</p><p class="muted">web-prod-01 的 CPU 为 96.8%，内存为 91.2%。业务影响待确认。</p></div>
+    </section>
+    <section class="reading-step" aria-labelledby="judgment-title">
+      <div class="step-label"><span>02</span><h2 id="judgment-title">目前的判断</h2></div>
+      <div class="reading-body"><span class="small muted">AI 推断 · 13:40 · 非根因结论</span><h3>疑似应用进程持续占用资源</h3><p class="muted">指标支持资源压力判断，但日志未取得，进程级资源占用尚待检查。现有证据不足以确认根因，不应直接重启。</p></div>
+    </section>
+    <section class="reading-step" aria-labelledby="next-title">
+      <div class="step-label"><span>03</span><h2 id="next-title">接下来做什么</h2></div>
+      <div class="reading-body">
+        <div class="next-step"><p><strong>等待资源占用检查结果，再决定是否处置。</strong></p><p class="muted">检查正在执行；修复未发起，恢复验证未开始。</p>
+          <details class="execution" id="operations"><summary>查看执行记录</summary>
+            <ul class="steps"><li><span>计划审阅与人工批准</span><span>13:38 已批准</span></li><li><span>只读资源检查</span><strong>正在执行</strong></li><li><span>修复操作</span><span>未发起</span></li><li><span>恢复验证</span><span>未开始</span></li></ul>
+            <p class="small muted">以上为固定示例记录，不代表实际批准或执行，不绕过现有 AI 运维会话的人工批准边界。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </div>
+  <details class="support"><summary>核对证据 <span class="small">· 3 条告警 / 指标 / 缺失日志 / 资产</span></summary>
+    <div class="support-content">
+      <div class="table-scroll"><table><caption>关联告警示例 · 13:32—13:40</caption><thead><tr><th scope="col">对象</th><th scope="col">告警</th><th scope="col">状态</th></tr></thead><tbody><tr><td class="mono">web-prod-01</td><td>CPU 持续高位</td><td>触发中</td></tr><tr><td class="mono">web-prod-01</td><td>内存持续高位</td><td>触发中</td></tr><tr><td class="mono">web-prod-02</td><td>CPU 持续高位</td><td>触发中</td></tr></tbody></table></div>
+      <details class="support"><summary>指标证据与采样范围</summary><p>Prometheus 示例采样：13:25—13:40，间隔 1 分钟。13:32 后，web-prod-01 的 CPU 从 42.3% 升至 96.8%，内存从 67.4% 升至 91.2%。资源趋势不等于进程根因。</p></details>
+      <details class="support"><summary>日志证据 · 未取得</summary><p>当前时间范围内未取得日志证据。这不表示没有异常日志，不能将缺失记录视为正常。</p></details>
+      <details class="support"><summary>资产与巡检上下文</summary><p>已关联 web-prod-01、web-prod-02；所属分组为生产 Web，尚无关联巡检记录。主机建档与巡检仍由各自模块负责。</p></details>
+    </div>
+  </details>
+  <details class="support"><summary>事件状态与影响范围</summary><div class="support-content">
+    <dl class="facts"><dt>故障事件</dt><dd>活跃</dd><dt>AI 诊断</dt><dd>已生成 · 证据不完整</dd><dt>运维执行</dt><dd>资源占用检查中</dd><dt>恢复验证</dt><dd>未开始</dd><dt>影响对象</dt><dd class="mono">web-prod-01、web-prod-02</dd><dt>业务影响</dt><dd>待确认</dd><dt>最近更新</dt><dd>13:40 CST</dd></dl>
+    <p class="small muted" style="margin:16px 0 8px" id="close-boundary">告警未全部恢复，检查仍在执行，当前不能关闭事件。</p><button disabled aria-describedby="close-boundary">关闭事件</button>
+    <p class="small muted" style="margin:16px 0 8px" id="ai-boundary">正式接入将打开现有 AI 工作区，本原型不新建会话。</p><button disabled aria-describedby="ai-boundary">询问 AI</button>
+  </div></details>
+  <details class="support"><summary>事件时间线</summary><div class="support-content"><ol class="timeline"><li><time>13:40</time>AI 诊断已生成，证据不完整</li><li><time>13:38</time>资源检查开始，演示已批准的执行记录</li><li><time>13:34</time>关联第 2 台主机</li><li><time>13:32</time>CPU 告警触发，事件创建</li></ol></div></details>
+</section>
+<section id="overview" class="overview-page" tabindex="-1" aria-labelledby="overview-title">
+  <header class="page-head"><h1 id="overview-title">监控总览</h1><span class="small muted">生产环境 · 13:40 CST</span></header>
+  <p class="situation small"><span>主机 <strong>128</strong> 台 · 124 台指标可用 / 4 台未取得</span><span>活跃告警 <strong>7</strong> 条 · 严重 3 / 警告 4</span><span>未关闭事件 <strong>3</strong> 起 · 影响 5 台主机</span></p>
+  <section class="panel" aria-labelledby="events-title">
+    <div class="panel-head"><h2 id="events-title">当前需要处理的事件</h2><span class="small muted">3 起 · 按示例优先级排列</span></div>
+    <article class="primary-incident">
+      <div class="incident-heading"><div><span class="badge danger">严重 · 活跃</span><h3 class="incident-title"><a href="#incident">生产 Web 主机资源异常</a></h3><p class="incident-meta">生产 Web · 2 台主机 · 3 条告警 · 13:32 首次发现</p></div><span class="mono small muted">INC-0241</span></div>
+      <div class="judgment"><p><strong>资源占用持续偏高，正在检查具体进程。</strong></p><p class="muted">AI 判断为疑似进程持续占用；日志未取得，根因待确认。</p></div>
+      <div class="incident-bottom"><span class="small muted">当前进展：资源占用检查中</span><a class="button" href="#incident">查看事件与下一步 →</a></div>
+    </article>
+    <article class="other-event"><div><h3>数据库主机磁盘空间不足</h3><p class="small muted">生产数据库 · 1 台主机 · 2 条告警</p></div><span class="badge warning">警告 · 活跃</span><span class="small muted">未发起诊断</span></article>
+    <article class="other-event"><div><h3>应用主机内存使用率持续升高</h3><p class="small muted">生产应用 · 2 台主机 · 2 条告警</p></div><span class="badge warning">警告 · 活跃</span><span class="small muted">未发起诊断</span></article>
+    <p class="panel-note small muted">固定示例，仅首条事件提供详情演示。</p>
+  </section>
+  <details class="support"><summary>查看监控与主机明细 <span class="small">· 指标趋势 / 异常集中主机</span></summary>
+    <div class="support-content support-grid">
+      <section aria-labelledby="trend-title"><h3 id="trend-title">web-prod-01 · CPU 使用率 96.8%</h3><svg class="chart" viewBox="0 0 420 116" role="img" aria-labelledby="chart-title chart-desc"><title id="chart-title">CPU 使用率趋势</title><desc id="chart-desc">示例：13:25 时约百分之四十二，13:32 后明显升高，13:40 达百分之九十六点八。</desc><path d="M0 16H420 M0 55H420 M0 96H420" stroke="#dce3e6" fill="none"/><path d="M0 89L30 85L60 90L90 82L120 88L150 72L180 78L210 39L240 32L270 22L300 26L330 14L360 18L390 13L420 12" fill="none" stroke="#007b72" stroke-width="2.5"/><path d="M210 0V108" stroke="#8a580d" stroke-dasharray="4 4"/></svg><div class="chart-labels"><span>13:25</span><span>13:32 事件触发</span><span>13:40</span></div><p class="small muted" style="margin-top:16px">内存使用率 91.2%。仅展示基础趋势，完整监控视图仍由现有监控平台承担。</p></section>
+      <section aria-labelledby="hosts-title"><h3 id="hosts-title">异常集中主机 · 示例前 3 台</h3><div class="table-scroll"><table><thead><tr><th scope="col">主机</th><th scope="col">CPU</th><th scope="col">内存</th><th scope="col">告警</th></tr></thead><tbody><tr><td class="mono">web-prod-01</td><td>96.8%</td><td>91.2%</td><td>2</td></tr><tr><td class="mono">web-prod-02</td><td>92.1%</td><td>78.4%</td><td>1</td></tr><tr><td class="mono">db-prod-01</td><td>未取得</td><td>65.8%</td><td>2</td></tr></tbody></table></div></section>
+    </div>
+  </details>
+  <details class="support"><summary>查看最近事件变化</summary><div class="support-content"><ol class="timeline"><li><time>13:40</time>Web 事件诊断更新，AI 判断待核实</li><li><time>13:38</time>资源检查开始，执行中不代表故障已恢复</li><li><time>13:32</time>Web 资源异常事件创建</li></ol></div></details>
+</section>
+<details class="review"><summary>原型边界与评审说明</summary><p>本轮仅调整信息布局：总览以事件为主体，详情采用“问题—判断—下一步”纵向阅读；监控、证据与时间线按需展开。不改变业务规则、生产默认入口、人工批准边界或现有工作区。</p><p>沿用上版候选的白顶栏、矿物灰画布 #F4F6F7、石墨文字 #202D35、交互强调色 #007B72，色值待评审，不替代生效规范。保留 220px 侧栏、48px 顶栏、40px 标签栏、16px 基础间距、32px 控件、4px 控件圆角与 8px 面板圆角，字体栈不变。</p><p>全部为固定示例，没有 API、自动刷新、命令执行或真实诊断。未接入加载、空列表或服务异常状态。支持总览与详情导航、浏览器返回、原生证据与执行记录展开；目标为支持 :has() 的现代桌面浏览器，视觉及完整键盘体验仍待验收。</p></details>
+</main>
+</div>
+</div>
+</body>
+</html>

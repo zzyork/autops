@@ -101,6 +101,14 @@
   flex: 1;
 }
 
+.ai-message-assistant .ai-message-content {
+  background: var(--ui-ai-soft);
+}
+
+.ai-message-assistant .ai-message-role {
+  color: var(--ui-ai);
+}
+
 .ai-message-user {
   align-self: flex-end;
 }

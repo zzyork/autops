@@ -25,6 +25,8 @@
 | `backend/app/services/` | 业务服务与任务执行。 |
 | `backend/app/services/inspection_checks/` | 主机巡检采集与结果校验。 |
 | `backend/app/schemas/` | 接口数据模型。 |
+| `prototypes/03-monitoring/` | 智能监控与故障管理的独立 Vue 页面原型；故障详情突出状态、AI 判断与下一步，明细按需展开。 |
+| `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为智能运维控制中心的总览与故障详情视觉候选，可独立打开，全部使用固定示例数据，待用户评审，不替代生效规范。 |
 | `frontend/` | Vue、TypeScript、Vite 前端项目。 |
 | `frontend/src/` | 前端应用源码。 |
 | `frontend/src/api/` | HTTP 请求封装及 API 调用。 |
@@ -53,7 +55,8 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `docs/UI规范/01_UI设计与开发规范.md` | 唯一正式 UI 规范，包含现有视觉基线、交互、可访问性、原型要求与交付清单。 |
+| `docs/UI规范/01_UI设计与开发规范.md` | 唯一正式 UI 规范，包含源码视觉基线、已确认的空间/工具栏/间距/颜色层级/Element Plus 规则、交互、可访问性、原型确认记录与交付清单；第 3.1 节记录 B「靛蓝智感」共享主题已实施色值，第 3.1.1 节保留选型依据及待完成的运行时验收边界。 |
+| [dsh-image-gen/image-79e88fe0.png](dsh-image-gen/image-79e88fe0.png) | 2026-12-02 用户选择的 B「靛蓝智感」静态配色原型；固定示例数据，用于视觉方向参考，不是生产运行截图。 |
 | `docs/系统设计文档/00_资产管理系统.md` | 主机建档与组织、访问凭据、服务器身份信任、连接验证及基础信息维护的完整业务设计。 |
 | `docs/系统设计文档/01_主机巡检系统.md` | 从规则维护、目标选择、主机检查到风险识别、AI 分析及报告管理的完整业务设计。 |
 | `docs/系统设计文档/02_AI运维系统.md` | 从模型配置、需求表达、计划审阅到人工确认、命令执行及结果核实的完整业务设计。 |

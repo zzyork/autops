@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="870" viewBox="0 0 1440 870" role="img" aria-labelledby="title desc">
+<title id="title">autops 明亮视觉方向对照 · 第二轮待确认</title>
+<desc id="desc">根据三版均太沉的反馈，改为浅色顶栏、白侧栏、明亮品牌色。三个候选为晴空蓝、清透青、亮蓝紫。仅比较颜色与质感，缩小示意不作为尺寸或交互验收依据。</desc>
+<style>
+text{font-family:'Microsoft YaHei','PingFang SC',sans-serif}.ink{fill:#292f38}.sub{fill:#596371}.cap{font-size:13px}.small{font-size:11px}.label{font-size:15px;font-weight:600}.title{font-size:24px;font-weight:600}.mono{font-family:Consolas,monospace;font-size:13px}
+</style>
+<defs>
+<g id="screen">
+<rect width="424" height="350" rx="8" fill="var(--canvas)" stroke="var(--line)"/>
+<path d="M8 0h408a8 8 0 0 1 8 8v30H0V8a8 8 0 0 1 8-8" fill="var(--header)"/>
+<text x="14" y="25" fill="var(--textbrand)" font-size="17" font-weight="600">autops</text><text x="310" y="24" class="small sub">运维控制台</text><path d="M0 38h424" stroke="var(--line)"/>
+<path d="M0 39h86v303a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z" fill="#fff"/>
+<text x="12" y="66" class="small sub">资产管理</text>
+<rect x="7" y="79" width="72" height="29" rx="4" fill="var(--soft)"/><rect x="7" y="79" width="3" height="29" fill="var(--button)"/><text x="19" y="98" class="small" fill="var(--textbrand)" font-weight="600">主机管理</text>
+<text x="19" y="132" class="small sub">主机分组</text><text x="12" y="177" class="small sub">主机巡检</text><text x="12" y="213" class="small sub">AI 运维</text><text x="12" y="249" class="small sub">故障事件</text>
+<rect x="97" y="44" width="86" height="27" rx="3" fill="#fff"/><text x="113" y="62" class="small ink">主机管理 ×</text><path d="M97 71h86" stroke="var(--button)" stroke-width="2"/>
+<rect x="97" y="83" width="316" height="254" rx="8" fill="#fff" stroke="var(--line)"/>
+<text x="109" y="110" font-size="16" font-weight="600" class="ink">主机管理</text><text x="183" y="109" class="small sub">14 台</text><rect x="331" y="94" width="69" height="25" rx="4" fill="var(--button)"/><text x="343" y="111" fill="#fff" class="small">＋ 新增</text>
+<rect x="109" y="131" width="138" height="25" rx="4" fill="#fff" stroke="#7d8898"/><text x="118" y="148" class="small sub">搜索名称 / 地址</text><rect x="255" y="131" width="83" height="25" rx="4" fill="#fff" stroke="#7d8898"/><text x="264" y="148" class="small sub">全部分组⌄</text><text x="366" y="148" class="small" fill="var(--textbrand)">刷新</text>
+<path d="M109 171h291v25H109z" fill="var(--soft)"/><text x="117" y="187" class="small sub">名称 / 地址</text><text x="255" y="187" class="small sub">连接</text><text x="336" y="187" class="small sub">操作</text>
+<text x="117" y="216" class="small ink" font-weight="600">web-prod-01</text><text x="117" y="233" class="small sub">10.0.1.12</text><rect x="249" y="204" width="61" height="23" rx="4" fill="#eaf4ed"/><text x="255" y="220" fill="#287348" class="small">✓ 通过</text><text x="326" y="220" fill="var(--textbrand)" class="small">测试 · 更多</text><path d="M109 243h291" stroke="var(--line)"/>
+<text x="117" y="265" class="small ink" font-weight="600">db-prod-02</text><text x="117" y="282" class="small sub">10.0.2.24</text><rect x="249" y="253" width="61" height="23" rx="4" fill="#faecec"/><text x="255" y="269" fill="#b13737" class="small">× 未通过</text><text x="326" y="269" fill="var(--textbrand)" class="small">测试 · 更多</text><path d="M109 292h291" stroke="var(--line)"/>
+<text x="111" y="319" class="small sub">共 14 台</text><text x="323" y="319" class="small" fill="var(--textbrand)">‹   1   2   3   ›</text>
+</g>
+</defs>
+<rect width="1440" height="870" fill="#fff"/>
+<text x="36" y="47" font-size="14" fill="#596371" letter-spacing="2">AUTOPS / VISUAL STUDY 02</text>
+<text x="36" y="88" font-size="30" font-weight="600" fill="#292f38">明亮、清爽、有活力 · 第二轮配色</text>
+<text x="36" y="119" font-size="15" fill="#596371">浅色顶栏 + 白色侧栏 + 鲜明点色。沿用同一布局与数据，比较整体明亮感；候选尚未定稿。</text>
+<g transform="translate(36 158)" style="--accent:#1677ff;--button:#1269e8;--textbrand:#1559b7;--soft:#eaf3ff;--header:#fff;--canvas:#f5f9ff;--line:#d5e3f5">
+<text y="23" class="title ink">A · 晴空蓝</text><rect x="300" y="3" width="124" height="28" rx="14" fill="#eaf3ff"/><text x="316" y="22" fill="#1559b7" class="cap">推荐 · 明亮清晰</text>
+<text y="55" class="cap sub">纯白外壳配鲜蓝，摆脱深色顶栏的压重感。</text>
+<use href="#screen" y="79"/>
+<rect y="454" width="96" height="38" rx="4" fill="#1677ff"/><rect x="106" y="454" width="96" height="38" rx="4" fill="#fff" stroke="#d5e3f5"/><rect x="212" y="454" width="96" height="38" rx="4" fill="#f5f9ff" stroke="#d5e3f5"/><rect x="318" y="454" width="106" height="38" rx="4" fill="#eaf3ff" stroke="#d5e3f5"/>
+<text y="516" class="mono ink">#1677FF</text><text x="106" y="516" class="mono ink">#FFFFFF</text><text x="212" y="516" class="mono ink">#F5F9FF</text><text x="318" y="516" class="mono ink">#EAF3FF</text>
+<text y="548" class="label ink">鲜蓝品牌 / 纯白顶栏</text><text y="574" class="cap sub">色彩更鲜明，浅蓝表头与选中态呼应。</text><text y="597" class="cap sub">主按钮 #1269E8；小字操作 #1559B7。</text>
+</g>
+<g transform="translate(508 158)" style="--accent:#06b6d4;--button:#087c9b;--textbrand:#076a83;--soft:#e4f9fd;--header:#e6f9fe;--canvas:#f3fcfe;--line:#cae7ee">
+<text y="23" class="title ink">B · 清透青</text><text y="55" class="cap sub">极浅天空色顶栏，整体更通透、更轻盈。</text><use href="#screen" y="79"/>
+<rect y="454" width="96" height="38" rx="4" fill="#06b6d4"/><rect x="106" y="454" width="96" height="38" rx="4" fill="#e6f9fe" stroke="#cae7ee"/><rect x="212" y="454" width="96" height="38" rx="4" fill="#f3fcfe" stroke="#cae7ee"/><rect x="318" y="454" width="106" height="38" rx="4" fill="#e4f9fd" stroke="#cae7ee"/>
+<text y="516" class="mono ink">#06B6D4</text><text x="106" y="516" class="mono ink">#E6F9FE</text><text x="212" y="516" class="mono ink">#F3FCFE</text><text x="318" y="516" class="mono ink">#E4F9FD</text>
+<text y="548" class="label ink">亮青品牌 / 浅天空色顶栏</text><text y="574" class="cap sub">三版中最轻盈，强调清新与开阔感。</text><text y="597" class="cap sub">主按钮 #087C9B；小字操作 #076A83。</text>
+</g>
+<g transform="translate(980 158)" style="--accent:#7c5cff;--button:#6844e5;--textbrand:#5d38c8;--soft:#f0ecff;--header:#fff;--canvas:#f8f7ff;--line:#e0daf5">
+<text y="23" class="title ink">C · 亮蓝紫</text><text y="55" class="cap sub">清亮蓝紫作点色，活泼而有辨识度。</text><use href="#screen" y="79"/>
+<rect y="454" width="96" height="38" rx="4" fill="#7c5cff"/><rect x="106" y="454" width="96" height="38" rx="4" fill="#fff" stroke="#e0daf5"/><rect x="212" y="454" width="96" height="38" rx="4" fill="#f8f7ff" stroke="#e0daf5"/><rect x="318" y="454" width="106" height="38" rx="4" fill="#f0ecff" stroke="#e0daf5"/>
+<text y="516" class="mono ink">#7C5CFF</text><text x="106" y="516" class="mono ink">#FFFFFF</text><text x="212" y="516" class="mono ink">#F8F7FF</text><text x="318" y="516" class="mono ink">#F0ECFF</text>
+<text y="548" class="label ink">亮蓝紫品牌 / 纯白顶栏</text><text y="574" class="cap sub">更有活力，保持白底与清晰的数据层级。</text><text y="597" class="cap sub">主按钮 #6844E5；小字操作 #5D38C8。</text>
+</g>
+<path d="M36 792h1368" stroke="#d5e3f5"/>
+<text x="36" y="822" font-size="13" fill="#596371">本轮变化：深顶栏 → 浅顶栏，灰调品牌 → 鲜明点色。亮色用于品牌表达，按钮与文字按用途校准对比度。</text>
+<text x="36" y="848" font-size="13" fill="#596371">沿用已确认的布局、间距及状态语义；本图为缩小的静态候选，尚未替换正式规范，完整交互状态待选定方向后细化。</text>
+</svg>
