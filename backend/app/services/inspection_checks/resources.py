@@ -5,7 +5,7 @@ from ...schemas.inspections import CheckPayload, Finding, InspectionConfig, Metr
 from . import InspectionCheckError, Runner, percentage, query, table
 
 PSEUDO_FILESYSTEMS = {
-    "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts",
+    "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "overlay",
     "securityfs", "debugfs", "tracefs", "configfs", "pstore", "mqueue", "hugetlbfs", "autofs",
 }
 
