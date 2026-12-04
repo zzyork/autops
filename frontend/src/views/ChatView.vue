@@ -470,8 +470,18 @@ async function fork(message: ChatMessage): Promise<void> {
   }
 }
 
+let retryConfirming = false
 async function retry(message: ChatMessage): Promise<void> {
-  if (messageActionsDisabled.value || message.role !== 'user') return
+  const source = detail.value
+  if (!source || retryConfirming || messageActionsDisabled.value || message.role !== 'user') return
+  retryConfirming = true
+  try {
+    await ElMessageBox.confirm('确定重新生成回答吗？成功后将替换该问题之后的对话。', '重试对话', {
+      confirmButtonText: '确认重试', cancelButtonText: '取消', type: 'warning',
+    })
+  } catch { return }
+  finally { retryConfirming = false }
+  if (!active || selectedId.value !== source.id || detail.value?.updated_at !== source.updated_at || messageActionsDisabled.value) return
   await generateReply(message.content, message)
 }
 
