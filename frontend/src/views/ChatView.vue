@@ -71,7 +71,6 @@ const newChatConnection = computed(() => {
     : connections.value.find((item) => item.id === featureModels.value?.chat_connection_id)
 })
 const newChatAvailable = computed(() => !!newChatConnection.value)
-const selectedConnection = computed(() => connections.value.find((item) => item.id === detail.value?.connection_id))
 const interactionBusy = computed(() => !!operation.value || stopPending.value)
 const navigationBusy = computed(() => interactionBusy.value || editingMessage.value !== null)
 const running = computed(() => operation.value === 'send' || operation.value === 'decision' || stopPending.value || activity.value?.running === true)
@@ -742,7 +741,6 @@ onUnmounted(() => {
           <div class="ai-pane-heading">
             <strong>{{ detail?.title ?? (selectedId ? '对话' : '新对话') }}</strong>
             <span v-if="detailRefreshing" class="ui-text-muted" role="status">正在刷新对话…</span>
-            <span v-else-if="detailLoaded && selectedConnection" class="ui-text-muted">{{ selectedConnection.name }}</span>
           </div>
           <div v-if="branchOrigin && branchOrigin.id === selectedId" class="ai-branch-notice">
             <span class="ui-text-muted" role="status">已从“{{ branchOrigin.sourceTitle }}”创建分支。原对话的计划与任务保留在原会话中。</span>
