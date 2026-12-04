@@ -12,7 +12,6 @@ dist/
 .coverage
 htmlcov/
 backend/runtime/
-# 测试文件仅用于本地验证，不纳入版本控制。
 tests/
 test/
 __tests__/
@@ -22,6 +21,9 @@ conftest.py
 *.test.*
 *.spec.*
 .vscode/*
-.agents/*
+.github/*
+.opencode/*
+prototypes/03-monitoring/.vite/
 docs/plans/*
 TODO
+dsh-image-gen/*
