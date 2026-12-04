@@ -5,7 +5,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..ai_models import AIConnection, AIMessage, AIProposal, AISession, AIToolHistory
-from ..inspection_models import InspectionTask
+from ..inspection_models import InspectionAIReport, InspectionTask
 from ..models import utc_now
 from ..schemas.ai import ConnectionInput
 from ..schemas.pagination import DEFAULT_PAGE_SIZE
@@ -123,7 +123,12 @@ def proposal_states(session: Session, session_id: str) -> list[dict]:
         AIProposal.execution["error_code"].as_string().label("execution_error_code"),
         InspectionTask.status.label("task_status"), InspectionTask.host_count,
         InspectionTask.completed_hosts, InspectionTask.failed_hosts,
-    ).outerjoin(InspectionTask, AIProposal.task_id == InspectionTask.id).where(
+        InspectionAIReport.status.label("analysis_status"), InspectionAIReport.generation_id,
+        InspectionAIReport.started_at.label("analysis_started_at"),
+        InspectionAIReport.finished_at.label("analysis_finished_at"),
+        InspectionAIReport.report["generated_at"].as_string().label("report_generated_at"),
+    ).outerjoin(InspectionTask, AIProposal.task_id == InspectionTask.id).outerjoin(
+        InspectionAIReport, AIProposal.task_id == InspectionAIReport.task_id).where(
         AIProposal.session_id == session_id).order_by(AIProposal.id)
     result = []
     for row in session.execute(query):
@@ -134,6 +139,12 @@ def proposal_states(session: Session, session_id: str) -> list[dict]:
             if row.task_status is not None:
                 state["task"] = {"id": row.task_id, "status": row.task_status, "host_count": row.host_count,
                                  "completed_hosts": row.completed_hosts, "failed_hosts": row.failed_hosts}
+                state["task"]["analysis"] = {
+                    "status": row.analysis_status if row.analysis_status is not None else "not_generated",
+                    "generation_id": row.generation_id,
+                    "started_at": row.analysis_started_at.isoformat() if row.analysis_started_at is not None else None,
+                    "finished_at": row.analysis_finished_at.isoformat() if row.analysis_finished_at is not None else None,
+                    "report_generated_at": row.report_generated_at}
         else:
             state["execution"] = None
             if row.execution_status is not None:
