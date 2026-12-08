@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ElAlert, ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElInput,
   ElLoading, ElMessage, ElMessageBox,
-  ElTable, ElTableColumn,
+  ElTable, ElTableColumn, type TableColumnCtx,
 } from 'element-plus'
 import { createHost, deleteHost, getHost, listGroups, listHostsPage, updateHost } from '@/api/assets'
 import { listJumpHosts } from '@/api/jump_hosts'
@@ -22,6 +22,45 @@ import { useServerPagination } from '@/components/serverPagination'
 import { showSystemError } from '@/components/feedback'
 import type { Host, HostGroup, HostInput, JumpHost, SSHKey } from '@/types/api'
 import '@/styles/assets.css'
+
+const HOST_COLUMN_WIDTHS_KEY = 'autops:hosts:column-widths'
+const DEFAULT_HOST_COLUMN_WIDTHS = {
+  name: 190, lan_ip: 160, address: 190, group_id: 110,
+  username: 150, jump_host_id: 190, updated_at: 160, connection_status: 100,
+}
+type HostColumnKey = keyof typeof DEFAULT_HOST_COLUMN_WIDTHS
+
+function readHostColumnWidths(): Record<HostColumnKey, number> {
+  const widths = { ...DEFAULT_HOST_COLUMN_WIDTHS }
+  try {
+    const stored = localStorage.getItem(HOST_COLUMN_WIDTHS_KEY)
+    if (stored === null) return widths
+    const value: unknown = JSON.parse(stored)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid host column widths')
+    for (const [key, width] of Object.entries(value)) {
+      if (!Object.hasOwn(DEFAULT_HOST_COLUMN_WIDTHS, key)
+        || typeof width !== 'number' || !Number.isSafeInteger(width) || width < 30) {
+        throw new Error('Invalid host column width')
+      }
+    }
+    return { ...widths, ...value }
+  } catch {
+    showSystemError()
+    return widths
+  }
+}
+
+const hostColumnWidths = ref(readHostColumnWidths())
+function saveHostColumnWidth(width: number, _oldWidth: number, column: TableColumnCtx<Host>): void {
+  const key = column.columnKey
+  if (!Object.hasOwn(DEFAULT_HOST_COLUMN_WIDTHS, key)) return
+  hostColumnWidths.value[key as HostColumnKey] = Math.max(30, Math.floor(width))
+  try {
+    localStorage.setItem(HOST_COLUMN_WIDTHS_KEY, JSON.stringify(hostColumnWidths.value))
+  } catch {
+    showSystemError()
+  }
+}
 
 interface HostSelectionSnapshot {
   search: string
@@ -485,20 +524,24 @@ function dateLabel(value: string) {
             </div>
           </div>
           <div class="ui-table-wrap">
-            <ElTable ref="hostTable" v-loading="hostsLoading || openingHost" :data="hosts" row-key="id" class="ui-table" :empty-text="hostsLoadFailed ? '' : hostsLoading ? '加载中' : '暂无主机'" @selection-change="selectedHosts = $event">
+            <ElTable ref="hostTable" v-loading="hostsLoading || openingHost" :data="hosts" row-key="id" border :fit="false" class="ui-table" :empty-text="hostsLoadFailed ? '' : hostsLoading ? '加载中' : '暂无主机'" @header-dragend="saveHostColumnWidth" @selection-change="selectedHosts = $event">
               <ElTableColumn type="selection" width="44" />
-              <ElTableColumn label="主机" min-width="190">
+              <ElTableColumn label="主机" column-key="name" :width="hostColumnWidths.name">
                 <template #default="{ row }">
                   <div class="ui-item-title">{{ hostDisplayName(row as Host) }}</div>
-                  <div class="ui-item-secondary">局域网 IP：{{ row.lan_ip || '未填写' }}</div>
-                  <div class="ui-item-secondary">实际连接 IP：{{ row.vip || row.address }}</div>
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="分组" min-width="110"><template #default="{ row }">{{ groupName(row.group_id) }}</template></ElTableColumn>
-              <ElTableColumn label="登录" min-width="150"><template #default="{ row }"><div>{{ row.username }} · {{ row.port }}</div><div class="ui-item-secondary">{{ row.auth_type === 'key' ? '密钥认证' : '密码认证' }}</div></template></ElTableColumn>
-              <ElTableColumn label="跳板机" min-width="190"><template #default="{ row }">{{ row.jump_host_id !== null && !jumpHostsLoaded ? jumpHostsLoading ? '加载中' : '' : jumpHostAddress(row.jump_host_id) }}</template></ElTableColumn>
-              <ElTableColumn label="更新时间" min-width="160"><template #default="{ row }">{{ dateLabel(row.updated_at) }}</template></ElTableColumn>
-              <ElTableColumn label="连接状态" width="100" align="center">
+              <ElTableColumn label="局域网 IP" column-key="lan_ip" :width="hostColumnWidths.lan_ip">
+                <template #default="{ row }"><div class="ui-text-pre-wrap">{{ row.lan_ip || '未填写' }}</div></template>
+              </ElTableColumn>
+              <ElTableColumn label="实际连接 IP" column-key="address" :width="hostColumnWidths.address">
+                <template #default="{ row }"><div class="ui-text-pre-wrap">{{ row.vip || row.address }}</div></template>
+              </ElTableColumn>
+              <ElTableColumn label="分组" column-key="group_id" :width="hostColumnWidths.group_id"><template #default="{ row }">{{ groupName(row.group_id) }}</template></ElTableColumn>
+              <ElTableColumn label="登录" column-key="username" :width="hostColumnWidths.username"><template #default="{ row }"><div>{{ row.username }} · {{ row.port }}</div><div class="ui-item-secondary">{{ row.auth_type === 'key' ? '密钥认证' : '密码认证' }}</div></template></ElTableColumn>
+              <ElTableColumn label="跳板机" column-key="jump_host_id" :width="hostColumnWidths.jump_host_id"><template #default="{ row }">{{ row.jump_host_id !== null && !jumpHostsLoaded ? jumpHostsLoading ? '加载中' : '' : jumpHostAddress(row.jump_host_id) }}</template></ElTableColumn>
+              <ElTableColumn label="更新时间" column-key="updated_at" :width="hostColumnWidths.updated_at"><template #default="{ row }">{{ dateLabel(row.updated_at) }}</template></ElTableColumn>
+              <ElTableColumn label="连接状态" column-key="connection_status" :width="hostColumnWidths.connection_status" align="center">
                 <template #default="{ row }">
                   <HostSSHStatus
                     :host="row as Host"
@@ -506,7 +549,7 @@ function dateLabel(value: string) {
                   />
                 </template>
               </ElTableColumn>
-              <ElTableColumn label="操作" width="344" fixed="right">
+              <ElTableColumn label="操作" width="344" fixed="right" :resizable="false">
                 <template #default="{ row }">
                   <div class="host-row-actions">
                     <ElButton
