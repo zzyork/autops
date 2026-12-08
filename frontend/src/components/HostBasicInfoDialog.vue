@@ -187,7 +187,7 @@ async function save() {
             v-model="selectedIP"
             v-native-field-aria
             :aria-labelledby="`${fieldId}-ip-label`"
-            :aria-describedby="`${fieldId}-ip-hint`"
+            :aria-describedby="!addressOptions.length ? `${fieldId}-ip-hint` : undefined"
             :disabled="!addressOptions.length || saving"
             placeholder="请选择网卡 IP"
             class="full-width"
@@ -199,8 +199,8 @@ async function save() {
               :label="option.label"
             />
           </ElSelect>
-          <span :id="`${fieldId}-ip-hint`" class="ui-field-hint">
-            {{ addressOptions.length ? '按网卡选择要保存的地址。' : '未采集到可选 IP 地址，无法保存。' }}
+          <span v-if="!addressOptions.length" :id="`${fieldId}-ip-hint`" class="ui-field-hint">
+            未采集到可选 IP 地址，无法保存。
           </span>
         </div>
         <ElAlert
