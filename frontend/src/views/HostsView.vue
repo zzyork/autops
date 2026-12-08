@@ -16,11 +16,46 @@ import HostForm, { type HostFormData } from '@/components/HostForm.vue'
 import HostBasicInfoDialog from '@/components/HostBasicInfoDialog.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
 import { hostDisplayName } from '@/components/hostDisplay'
+import { PAGE_SIZES } from '@/components/pagination'
 import { useServerPagination } from '@/components/serverPagination'
 import { showSystemError } from '@/components/feedback'
 import type { Host, HostGroup, HostInput, JumpHost, SSHKey } from '@/types/api'
 import '@/styles/assets.css'
 
+interface HostSelectionSnapshot {
+  search: string
+  groupId: number | null
+  page: number
+  pageSize: number
+  hostIds: number[]
+}
+
+const HOST_SELECTION_KEY = 'autops:hosts:selection'
+function readHostSelection(): HostSelectionSnapshot | null {
+  try {
+    const stored = sessionStorage.getItem(HOST_SELECTION_KEY)
+    if (stored === null) return null
+    const value: unknown = JSON.parse(stored)
+    if (!value || typeof value !== 'object') throw new Error('Invalid host selection')
+    const snapshot = value as Partial<HostSelectionSnapshot>
+    const positiveInteger = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+    if (typeof snapshot.search !== 'string'
+      || !(snapshot.groupId === null || positiveInteger(snapshot.groupId))
+      || !positiveInteger(snapshot.page)
+      || typeof snapshot.pageSize !== 'number' || !PAGE_SIZES.includes(snapshot.pageSize)
+      || !Array.isArray(snapshot.hostIds) || !snapshot.hostIds.every(positiveInteger)
+      || snapshot.hostIds.length > snapshot.pageSize) throw new Error('Invalid host selection')
+    return snapshot as HostSelectionSnapshot
+  } catch {
+    showSystemError()
+    return null
+  }
+}
+
+const savedSelection = readHostSelection()
+let pendingSelectionIds = savedSelection?.hostIds ?? []
+const selectedGroup = ref<number | null>(savedSelection?.groupId ?? null)
+const search = ref(savedSelection?.search ?? '')
 const groups = ref<HostGroup[]>([])
 const jumpHosts = ref<JumpHost[]>([])
 const sshKeys = ref<SSHKey[]>([])
@@ -28,11 +63,14 @@ const vLoading = ElLoading.directive
 const { items: hosts, page, pageSize, total, loading: hostsLoading, loadFailed: hostsLoadFailed,
   refresh: loadHosts, resetPage, invalidate } = useServerPagination<Host>(
   (currentPage, size) => listHostsPage(search.value.trim(), selectedGroup.value, currentPage, size),
+  savedSelection ?? undefined,
 )
 const { testing, testConnection, isTestTarget, connectionTestDisplay, clearConnectionTest } = useSSHConnectionTest(loadHosts)
-const hostTable = ref<{ clearSelection: () => void; toggleAllSelection: () => void } | null>(null)
-const selectedGroup = ref<number | null>(null)
-const search = ref('')
+const hostTable = ref<{
+  clearSelection: () => void
+  toggleAllSelection: () => void
+  toggleRowSelection: (host: Host, selected: boolean) => void
+} | null>(null)
 const groupsLoading = ref(false)
 const jumpHostsLoading = ref(false)
 const jumpHostsLoaded = ref(false)
@@ -54,10 +92,35 @@ function toggleAllHosts() {
   hostTable.value?.toggleAllSelection()
 }
 function clearSelectedHosts() {
+  pendingSelectionIds = []
   selectedHosts.value = []
   hostTable.value?.clearSelection()
 }
 watch([page, pageSize], clearSelectedHosts, { flush: 'sync' })
+watch(hostsLoading, (loading) => {
+  if (loading || hostsLoadFailed.value || !pendingSelectionIds.length) return
+  // 等待列表完成渲染后，只从当前页最新资料恢复勾选，不复用缓存的主机对象。
+  const restoredHosts = hosts.value.filter((host) => pendingSelectionIds.includes(host.id))
+  selectedHosts.value = restoredHosts
+  for (const host of restoredHosts) hostTable.value?.toggleRowSelection(host, true)
+  pendingSelectionIds = []
+}, { flush: 'post' })
+watch(selectedHosts, (selection) => {
+  if (pendingSelectionIds.length) return
+  try {
+    if (!selection.length) {
+      sessionStorage.removeItem(HOST_SELECTION_KEY)
+      return
+    }
+    const snapshot: HostSelectionSnapshot = {
+      search: search.value, groupId: selectedGroup.value, page: page.value, pageSize: pageSize.value,
+      hostIds: selection.map((host) => host.id),
+    }
+    sessionStorage.setItem(HOST_SELECTION_KEY, JSON.stringify(snapshot))
+  } catch {
+    showSystemError()
+  }
+}, { flush: 'post' })
 const batchHosts = ref<Host[]>([])
 const batchDialog = ref(false)
 function startBatchTest() {

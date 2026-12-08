@@ -3,10 +3,13 @@ import { showRequestError } from '@/components/feedback'
 import { DEFAULT_PAGE_SIZE } from '@/components/pagination'
 import type { PageResponse } from '@/types/api'
 
-export function useServerPagination<T>(loader: (page: number, pageSize: number) => Promise<PageResponse<T>>) {
+export function useServerPagination<T>(
+  loader: (page: number, pageSize: number) => Promise<PageResponse<T>>,
+  initial?: { page: number; pageSize: number },
+) {
   const items = shallowRef<T[]>([])
-  const page = ref(1)
-  const pageSize = ref(DEFAULT_PAGE_SIZE)
+  const page = ref(initial?.page ?? 1)
+  const pageSize = ref(initial?.pageSize ?? DEFAULT_PAGE_SIZE)
   const total = ref(0)
   const loading = ref(false)
   const loadFailed = ref(false)
