@@ -371,10 +371,10 @@ function openBasicInfo(host: Host) {
   basicInfoDialog.value = true
 }
 
-function jumpHostName(id: number | null) {
+function jumpHostAddress(id: number | null) {
   if (id === null) return '未关联'
   const jumpHost = jumpHosts.value.find((item) => item.id === id)
-  return jumpHost ? `${jumpHost.name} · ${jumpHost.address}` : undefined
+  return jumpHost?.address
 }
 
 function dateLabel(value: string) {
@@ -418,7 +418,7 @@ function dateLabel(value: string) {
               </ElTableColumn>
               <ElTableColumn label="分组" min-width="110"><template #default="{ row }">{{ groupName(row.group_id) }}</template></ElTableColumn>
               <ElTableColumn label="登录" min-width="150"><template #default="{ row }"><div>{{ row.username }} · {{ row.port }}</div><div class="ui-item-secondary">{{ row.auth_type === 'key' ? '密钥认证' : '密码认证' }}</div></template></ElTableColumn>
-              <ElTableColumn label="跳板机" min-width="190"><template #default="{ row }">{{ row.jump_host_id !== null && !jumpHostsLoaded ? jumpHostsLoading ? '加载中' : '' : jumpHostName(row.jump_host_id) }}</template></ElTableColumn>
+              <ElTableColumn label="跳板机" min-width="190"><template #default="{ row }">{{ row.jump_host_id !== null && !jumpHostsLoaded ? jumpHostsLoading ? '加载中' : '' : jumpHostAddress(row.jump_host_id) }}</template></ElTableColumn>
               <ElTableColumn label="更新时间" min-width="160"><template #default="{ row }">{{ dateLabel(row.updated_at) }}</template></ElTableColumn>
               <ElTableColumn label="连接状态" width="100" align="center">
                 <template #default="{ row }">
