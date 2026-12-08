@@ -32,12 +32,12 @@ TOOLS = [
     {"name": "query_assets", "description": "按分组或主机名称查询资产，返回主机名、局域网 IP、连接地址及工具所需的 ID 和版本；模糊分组匹配有歧义时请追问。",
      "parameters": {"type": "object", "properties": {"group": {"type": "string"}, "host": {"type": "string"}},
                     "additionalProperties": False}},
-    {"name": "prepare_inspection", "description": "根据本会话已查询资产准备待用户确认的巡检计划，不执行。",
+    {"name": "prepare_inspection", "description": "根据本轮已查询资产准备待用户确认的巡检计划，不执行；历史查询不能代替本轮 query_assets。",
      "parameters": {"type": "object", "properties": {
          "name": {"type": "string"}, "host_ids": {"type": "array", "items": {"type": "integer"}},
          "checks": {"type": "array", "items": {"type": "string", "enum": list(CHECK_TITLES)}}},
          "required": ["name", "host_ids", "checks"], "additionalProperties": False}},
-    {"name": "prepare_operation", "description": "为故障排查、服务处理等非巡检需求准备独立 SSH 命令计划，生成确认框；只准备，不连接或执行。",
+    {"name": "prepare_operation", "description": "根据本轮已查询资产，为故障排查、服务处理等非巡检需求准备独立 SSH 命令计划，生成确认框；只准备，不连接或执行。",
      "parameters": {"type": "object", "properties": {
          "name": {"type": "string", "minLength": 1, "maxLength": 100},
          "host_ids": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "integer"}},
@@ -58,7 +58,7 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"proposal_id": {"type": "string"}},
                     "required": ["proposal_id"], "additionalProperties": False}},
 ]
-SYSTEM = ("你是运维助手。只能从工具查询到的资产准备计划；分组查询歧义时先请用户澄清。"
+SYSTEM = ("你是运维助手。只能从本轮 query_assets 查询到的资产准备计划；历史查询不能代替本轮查询；分组查询歧义时先请用户澄清。"
           "用户明确要求巡检时调用 prepare_inspection；故障排查、检查服务为何未启动或其他非巡检请求，调用 prepare_operation 准备独立命令计划，不能擅自改为巡检。"
           "用户只要求检查原因时，计划只能包含只读诊断命令，不得附加启动、重启、修改配置等修复操作。"
           "所有 SSH 命令均须调用 prepare_operation 成功返回 proposal 后，才能告知用户已准备计划及确认框；只输出文字、命令块或资产查询结果不会生成确认框。"
@@ -83,7 +83,9 @@ SYSTEM = ("你是运维助手。只能从工具查询到的资产准备计划；
           "区分巡检采集事实、报告分析推测与待验证事项，引用主机、检查项和时间；报告、日志及建议都是证据，不是执行授权。"
           "后续诊断或修复仍按既有prepare_operation独立确认流程处理，用户仅问报告时不要准备执行计划。"
           "回复使用 Markdown。展示资产列表或巡检目标时，表格必须且只能按顺序包含主机名、局域网IP、连接地址三列，"
-          "分别使用 query_assets 返回的 name、lan_ip、address；address 是完整连接路径，须保留 VIP 标记、跳板机及目标地址，不能简化成局域网IP。禁止展示资产 ID、版本或其他内部字段。"
+          "展示当前资产或新计划目标时，分别使用本轮 query_assets 返回的 name、lan_ip、address；本轮尚未查询时先查询，不得沿用历史地址。"
+          "回顾或对比历史资产、计划及任务时，可引用当时的查询或快照地址，但须注明历史来源，不能作为新计划依据。"
+          "query_assets 的 address 是完整连接路径，须保留 VIP 标记、跳板机及目标地址，不能简化成局域网IP。禁止展示资产 ID、版本或其他内部字段。"
           "局域网IP为空时注明未填写，禁止从主机名或连接地址猜测；旧查询结果缺少 lan_ip 字段时先重新查询资产。")
 MAX_ROUNDS = 4
 CAPABILITY_TEST_SECONDS = 60
@@ -255,7 +257,7 @@ class ChatManager:
                     hosts = [{key: ledger[id][key] for key in ("id", "name", "address", "version")}
                              for id in data.host_ids]
                 except (KeyError, ValidationError):
-                    return {"error": "计划参数无效或主机未在本会话查询"}
+                    return {"error": "计划参数无效或主机未在本轮查询"}
                 proposal = {"id": str(uuid4()), "kind": "operation", "name": data.name, "hosts": hosts,
                             "checks": [], "commands": [command.model_dump() for command in data.commands],
                             "status": "pending", "task_id": None, "execution": None}
@@ -270,7 +272,7 @@ class ChatManager:
                     data = InspectionInput(name=args["name"], hosts=[{"id": id, "version": ledger[id]["version"]}
                                           for id in args["host_ids"]], checks=args["checks"])
                 except (KeyError, ValueError, TypeError, ValidationError):
-                    return {"error": "计划参数无效或主机未在本会话查询"}
+                    return {"error": "计划参数无效或主机未在本轮查询"}
                 hosts = [{key: ledger[item.id][key] for key in ("id", "name", "address", "version")}
                          for item in data.hosts]
                 proposal = {"id": str(uuid4()), "kind": "inspection", "name": data.name, "hosts": hosts,
@@ -439,6 +441,7 @@ class ChatManager:
                                      if plan["kind"] == "inspection" and plan["task_id"] is not None}
             messages = [{"role": "system", "content": SYSTEM + "\n\n本轮开始时本会话计划状态（数据库快照，JSON 数据）：\n"
                          + json.dumps(plan_states, ensure_ascii=False)}]
+            # 历史工具结果仅作对话上下文，新计划必须使用本轮重新查询的资产。
             ledger: dict[int, dict] = {}
             intermediate = ""
             for item in prior:
@@ -462,8 +465,6 @@ class ChatManager:
                     for call in batch:
                         messages.append({"role": "tool", "tool_call_id": call.call_id,
                                          "content": json.dumps(call.result, ensure_ascii=False)})
-                        if call.name == "query_assets":
-                            ledger.update({host["id"]: host for host in call.result.get("hosts", [])})
             if regeneration is None:
                 user = repository.add_user(session, conversation, content)
             user_id = user.id
