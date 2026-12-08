@@ -48,9 +48,7 @@ const taskLabel = computed(() => props.records ? '巡检记录' : '巡检任务'
 let active = true
 let listRequest = 0
 let detailRequest = 0
-let listFailures = 0
 let detailFailures = 0
-let listTimer: ReturnType<typeof setTimeout> | undefined
 let detailTimer: ReturnType<typeof setTimeout> | undefined
 
 function canSelectTask(task: TaskSummary) {
@@ -64,27 +62,16 @@ function clearSelectedTasks() {
   selectedTasks.value = []
   taskTable.value?.clearSelection()
 }
-function scheduleList() {
-  clearTimeout(listTimer)
-  if (active && !deleting.value && !selectedId.value && tasks.value.some((task) => isActiveRun(task.status))) {
-    listTimer = setTimeout(() => { void loadList(true) }, POLL_INTERVAL_MS)
-  }
-}
 function scheduleDetail() {
   clearTimeout(detailTimer)
   if (active && detail.value && isActiveRun(detail.value.status)) {
     detailTimer = setTimeout(() => { void loadDetail(detail.value!.id, true) }, POLL_INTERVAL_MS)
   }
 }
-async function loadList(poll = false) {
+async function loadList() {
   if (!active || deleting.value) return
-  clearTimeout(listTimer)
   const current = ++listRequest
-  const wasActive = tasks.value.some((task) => isActiveRun(task.status))
-  if (!poll) {
-    listFailures = 0
-    clearSelectedTasks()
-  }
+  clearSelectedTasks()
   listLoading.value = true
   try {
     const result = await listInspectionTasks(pageSize.value, (page.value - 1) * pageSize.value, props.records === true)
@@ -95,21 +82,13 @@ async function loadList(poll = false) {
       await loadList()
       return
     }
-    const selectableIds = new Set(result.items.filter((task) => !isActiveRun(task.status)).map((task) => task.id))
-    for (const task of selectedTasks.value) {
-      if (!selectableIds.has(task.id)) taskTable.value?.toggleRowSelection(task, false)
-    }
     tasks.value = result.items
     total.value = result.total
     listLoaded.value = true
-    listFailures = 0
-    scheduleList()
   } catch {
     if (!active || current !== listRequest) return
     listLoaded.value = false
-    listFailures++
     showSystemError()
-    if (poll && wasActive && listFailures < MAX_POLL_FAILURES) listTimer = setTimeout(() => { void loadList(true) }, POLL_INTERVAL_MS)
   } finally {
     if (active && current === listRequest) listLoading.value = false
   }
@@ -159,7 +138,6 @@ function changePage() {
 }
 function created() {
   page.value = 1
-  clearTimeout(listTimer)
   listRequest++
   clearTimeout(detailTimer)
   detailRequest++
@@ -172,7 +150,6 @@ async function removeTasks(requested: TaskSummary[]) {
   const firstTarget = targets[0]
   if (!firstTarget || targets.length !== requestedIds.size || targets.some((task) => isActiveRun(task.status))) return
   deletingIds.value = targets.map((task) => task.id)
-  clearTimeout(listTimer)
   listRequest++
   let deleted = 0
   try {
@@ -234,8 +211,6 @@ async function removeTasks(requested: TaskSummary[]) {
       if (deleted === targets.length && !selectedId.value) {
         page.value = Math.min(page.value, Math.max(1, Math.ceil(total.value / pageSize.value)))
         void loadList()
-      } else {
-        scheduleList()
       }
       if (selectedId.value && !detailLoaded.value) void loadDetail(selectedId.value)
     }
@@ -244,7 +219,6 @@ async function removeTasks(requested: TaskSummary[]) {
 watch(() => route.query.task, (id, previous) => {
   if (!props.records) return
   if (typeof id === 'string' && id) {
-    clearTimeout(listTimer)
     listRequest++
     listLoading.value = false
     selectRecord(id)
@@ -264,7 +238,6 @@ onUnmounted(() => {
   active = false
   listRequest++
   detailRequest++
-  clearTimeout(listTimer)
   clearTimeout(detailTimer)
 })
 </script>
@@ -303,7 +276,7 @@ onUnmounted(() => {
           </template>
         </ElAlert>
         <div v-loading="listLoading" class="ui-table-wrap">
-           <!-- 轮询失败时隐藏旧数据并保留表格实例，恢复后继续核对本页选择。 -->
+           <!-- 加载失败时隐藏旧数据，保留表格实例。 -->
            <ElTable
              v-show="listLoaded"
              ref="taskTable"

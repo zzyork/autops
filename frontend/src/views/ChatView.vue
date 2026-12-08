@@ -259,7 +259,6 @@ async function loadActivity(reloadDetail = false): Promise<void> {
         if (messageSequence === messageResultSequence && canConfirmMessages && operation.value === null) {
           regenerationError.value = ''
         }
-        void loadSessions()
       }
     }
   } catch (error) {
