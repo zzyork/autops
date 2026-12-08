@@ -14,6 +14,7 @@ import BatchSSHConnectionDialog from '@/components/BatchSSHConnectionDialog.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import HostForm, { type HostFormData } from '@/components/HostForm.vue'
 import HostBasicInfoDialog from '@/components/HostBasicInfoDialog.vue'
+import BatchHostBasicInfoDialog from '@/components/BatchHostBasicInfoDialog.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
 import { hostDisplayName } from '@/components/hostDisplay'
 import { PAGE_SIZES } from '@/components/pagination'
@@ -123,11 +124,15 @@ watch(selectedHosts, (selection) => {
 }, { flush: 'post' })
 const batchHosts = ref<Host[]>([])
 const batchDialog = ref(false)
-function startBatchTest() {
-  if (hostsLoading.value || hostsLoadFailed.value || selectedHosts.value.length < MIN_BATCH_HOSTS || batchDialog.value || testing.value) return
+const batchBasicInfoDialog = ref(false)
+const batchDisabled = computed(() => hostsLoading.value || hostsLoadFailed.value || batchDialog.value || batchBasicInfoDialog.value || testing.value)
+function startBatchOperation(command: string) {
+  if (batchDisabled.value || selectedHosts.value.length < MIN_BATCH_HOSTS) return
+  if (command !== 'test-connection' && command !== 'collect-basic-info') return
   clearConnectionTest()
   batchHosts.value = [...selectedHosts.value]
-  batchDialog.value = true
+  if (command === 'test-connection') batchDialog.value = true
+  else batchBasicInfoDialog.value = true
 }
 const editingHost = ref<Host | null>(null)
 const hostInvalidFields = ref<Set<keyof HostFormData>>(new Set())
@@ -467,7 +472,15 @@ function dateLabel(value: string) {
             <div class="ui-toolbar-right">
               <ElInput v-model="search" clearable placeholder="搜索名称或地址" aria-label="搜索主机名称或地址" class="ui-search" />
               <ElButton type="primary" @click="openNewHost">新增主机</ElButton>
-              <ElButton v-if="selectedHosts.length >= MIN_BATCH_HOSTS" :disabled="hostsLoading || hostsLoadFailed || batchDialog || testing" @click="startBatchTest">批量测试连接（{{ selectedHosts.length }}）</ElButton>
+              <ElDropdown v-if="selectedHosts.length >= MIN_BATCH_HOSTS" trigger="click" :disabled="batchDisabled" @command="startBatchOperation">
+                <ElButton :disabled="batchDisabled">批量操作（{{ selectedHosts.length }}）</ElButton>
+                <template #dropdown>
+                  <ElDropdownMenu>
+                    <ElDropdownItem command="test-connection">测试连接</ElDropdownItem>
+                    <ElDropdownItem command="collect-basic-info">获取基础信息</ElDropdownItem>
+                  </ElDropdownMenu>
+                </template>
+              </ElDropdown>
               <ElButton :loading="hostsLoading || groupsLoading || jumpHostsLoading" @click="refreshGroups(); refreshJumpHosts(); refreshHosts()">刷新</ElButton>
             </div>
           </div>
@@ -524,6 +537,7 @@ function dateLabel(value: string) {
     </main>
 
     <BatchSSHConnectionDialog v-model="batchDialog" :hosts="batchHosts" @status-changed="loadHosts" />
+    <BatchHostBasicInfoDialog v-model="batchBasicInfoDialog" :hosts="batchHosts" @status-changed="loadHosts" />
     <HostBasicInfoDialog v-model="basicInfoDialog" :host="basicInfoHost" @saved="loadHosts" />
      <ElDialog v-model="hostDialog" align-center :title="editingHost ? '编辑主机' : '新增主机'" width="min(var(--ui-dialog-width), calc(100vw - 32px))" class="host-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
        <div ref="formRoot" class="ui-form host-form">

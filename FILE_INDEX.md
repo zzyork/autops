@@ -188,6 +188,7 @@
 | `frontend/src/components/HostSSHStatus.vue` | 主机 SSH 连接状态展示。 |
 | `frontend/src/components/HostForm.vue` | 主机连接信息、基本信息与备注表单展示。 |
 | `frontend/src/components/HostBasicInfoDialog.vue` | 主机基础信息采集预览、地址选择与保存弹窗。 |
+| `frontend/src/components/BatchHostBasicInfoDialog.vue` | 批量基础信息统一预览、逐台 IP 选择与批量保存弹窗。 |
 | `frontend/src/components/hostDisplay.ts` | 主机名称与连接地址的显示标识。 |
 | `frontend/src/components/TestStatus.vue` | 共用测试状态图标、可选图文标签及状态说明。 |
 | `frontend/src/components/sshTestDisplay.ts` | SSH 测试状态与提示文案映射。 |
