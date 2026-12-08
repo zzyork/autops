@@ -477,6 +477,8 @@ function dateLabel(value: string) {
               <ElTableColumn label="主机" min-width="190">
                 <template #default="{ row }">
                   <div class="ui-item-title">{{ hostDisplayName(row as Host) }}</div>
+                  <div class="ui-item-secondary">局域网 IP：{{ row.lan_ip || '未填写' }}</div>
+                  <div class="ui-item-secondary">实际连接 IP：{{ row.vip || row.address }}</div>
                 </template>
               </ElTableColumn>
               <ElTableColumn label="分组" min-width="110"><template #default="{ row }">{{ groupName(row.group_id) }}</template></ElTableColumn>
