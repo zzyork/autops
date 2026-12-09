@@ -189,7 +189,6 @@ onUnmounted(reset)
         </template>
       </ElTableColumn>
     </ElTable>
-    <p class="batch-summary">关闭弹窗会停止提交后续主机，正在测试的主机仍会完成。</p>
     <template #footer><ElButton @click="emit('update:modelValue', false)">关闭</ElButton></template>
   </ElDialog>
 </template>

@@ -150,7 +150,7 @@ function close(value: boolean) {
       <p class="ui-text-muted">共 {{ rows.length }} 台</p>
       <ElAlert v-if="serviceError" title="当前服务异常，请稍后再试/联系管理员或开发者" type="error" :closable="false" show-icon />
       <div class="ui-table-wrap batch-info-table-wrap">
-        <ElTable :data="rows" row-key="host.id" class="ui-table batch-info-table">
+        <ElTable :data="rows" row-key="host.id" class="ui-table batch-info-table" :cell-style="{ height: '68px' }">
           <ElTableColumn label="主机" min-width="160">
             <template #default="{ row }">
               <div class="batch-info-value">{{ hostDisplayName(row.host) }}</div>
@@ -167,26 +167,27 @@ function close(value: boolean) {
           </ElTableColumn>
           <ElTableColumn label="局域网 IP" min-width="220">
             <template #default="{ row }">
-              <ElSelect
-                v-if="row.result && row.addresses.length"
-                v-model="row.ip"
-                v-native-field-aria
-                :aria-label="`${hostDisplayName(row.host)} ${row.host.address}:${row.host.port} 保存为局域网 IP（必选）`"
-                :disabled="collecting || saving || saveAttempted || !visible"
-                placeholder="请选择 IP"
-                class="full-width"
-              >
-                <ElOption v-for="option in row.addresses" :key="option.address" :value="option.address" :label="option.address">
-                  {{ option.label }}
-                </ElOption>
-              </ElSelect>
-              <div v-else-if="row.result" class="batch-info-value">未采集到可选 IP，无法保存。</div>
+              <div class="batch-info-ip-control">
+                <ElSelect
+                  v-if="row.result && row.addresses.length"
+                  v-model="row.ip"
+                  v-native-field-aria
+                  :aria-label="`${hostDisplayName(row.host)} ${row.host.address}:${row.host.port} 保存为局域网 IP（必选）`"
+                  :disabled="collecting || saving || saveAttempted || !visible"
+                  placeholder="请选择 IP"
+                  class="full-width"
+                >
+                  <ElOption v-for="option in row.addresses" :key="option.address" :value="option.address" :label="option.address">
+                    {{ option.label }}
+                  </ElOption>
+                </ElSelect>
+                <div v-else-if="row.result" class="batch-info-value batch-info-ip-unavailable">未采集到可选 IP，无法保存。</div>
+              </div>
               <div class="ui-item-secondary batch-info-value">当前：{{ row.host.lan_ip || '未填写' }}</div>
             </template>
           </ElTableColumn>
         </ElTable>
       </div>
-      <p class="ui-field-hint">保存将更新主机名和局域网 IP。</p>
       <p v-if="rows.some((row) => row.state === 'unconfirmed')" role="status">请关闭弹窗并刷新资产列表核实，勿直接重复保存。</p>
     </div>
     <template #footer>
@@ -200,5 +201,7 @@ function close(value: boolean) {
 .batch-info-form,
 .batch-info-table-wrap { min-width: 0; }
 .batch-info-table { width: 100%; min-width: 0; }
+.batch-info-ip-control { display: flex; align-items: center; height: var(--ui-control-height); }
+.batch-info-ip-unavailable { font-size: var(--ui-font-size-small); line-height: var(--ui-line-height-small); }
 .batch-info-value { overflow-wrap: anywhere; }
 </style>
