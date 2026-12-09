@@ -39,7 +39,8 @@ class InspectionManager:
         self.executor = ThreadPoolExecutor(max_workers=MAX_INSPECTION_WORKERS, thread_name_prefix="inspection")
 
     def start(self, session: Session, data: InspectionInput, config: InspectionConfig,
-              before_commit: Callable[[InspectionTask], None] | None = None) -> InspectionTask:
+              before_commit: Callable[[InspectionTask], None] | None = None,
+              cancel: threading.Event | None = None) -> InspectionTask:
         snapshots = []
         for selected in data.hosts:
             asset = get_asset(session, "host", selected.id)
@@ -61,7 +62,7 @@ class InspectionManager:
                 raise HTTPException(409, "所选主机已有巡检正在执行")
             task = repository.create_task(session, data, snapshots, config, before_commit)
             self.active.update(host_ids)
-            cancel = threading.Event()
+            cancel = cancel if cancel is not None else threading.Event()
             # 调度本身占一个计数，直到完成回调交接后才释放，避免活动状态出现空档。
             self.tasks[task.id] = (cancel, len(task.hosts) + 1)
             for index, host in enumerate(task.hosts):

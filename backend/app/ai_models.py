@@ -47,6 +47,14 @@ class AISession(Base):
     tool_history: Mapped[list["AIToolHistory"]] = relationship(cascade="all, delete-orphan", order_by="AIToolHistory.id")
 
     @property
+    def inspection_tasks(self) -> list[dict[str, str]]:
+        return [{"task_id": entry.result["task_id"], "name": entry.arguments["name"],
+                 "message_id": str(entry.message_id)}
+                for entry in self.tool_history if entry.name == "readonly_inspection"
+                and isinstance(entry.result.get("task_id"), str)
+                and isinstance(entry.arguments.get("name"), str)]
+
+    @property
     def proposal_message_ids(self) -> dict[str, str]:
         """Locate plan cards in surviving turns while retaining confirmed task links."""
         proposal_ids = {proposal.id for proposal in self.proposals}

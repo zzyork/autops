@@ -200,6 +200,12 @@ class OperationExecution(BaseModel):
     hosts: list[OperationHostResult]
 
 
+class InspectionTaskLink(BaseModel):
+    task_id: str
+    name: str
+    message_id: str
+
+
 class Proposal(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -217,3 +223,4 @@ class Detail(Summary):
     messages: list[Message]
     proposals: list[Proposal]
     proposal_message_ids: dict[str, str]
+    inspection_tasks: list[InspectionTaskLink] = Field(default_factory=list)
