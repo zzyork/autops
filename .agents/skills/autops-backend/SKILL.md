@@ -11,7 +11,7 @@ description: autops 项目后端开发流程。修改或设计 FastAPI、Pydanti
 
 ## 读取与设计
 
-1. 加载 `fastapi` 技能，并按任务读取其相关参考文件；直接读文件时从 `.agents/skills/fastapi/SKILL.md` 开始。先阅读 `docs/AI-编程接入指南.md` 的已知差异。
+1. 加载 `fastapi` 技能，并按任务读取其相关参考文件；直接读文件时从 `.agents/skills/fastapi/SKILL.md` 开始。
 2. 阅读 `backend/requirements.txt`、相关端点、Schema、Service、Repository 和模型。数据库会话与依赖先检查 `backend/app/api/dependencies.py`，生命周期与执行器先检查 `backend/app/main.py` 及相关服务。
 3. 追踪输入、权限、数据访问、提交或回滚、输出和失败传播。明确事务由谁拥有、后台任务是否使用独立会话、资源由谁释放，复用已有机制。
 4. 修改响应或事件前查找前端 API、类型、流式消费和导出。涉及跨端行为时加载 `autops-frontend`，列清成功、失败、取消、空数据与未知结果的契约和兼容影响。
