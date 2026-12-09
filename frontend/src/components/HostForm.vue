@@ -29,6 +29,7 @@ import type { Host, HostGroup, JumpHost, SSHKey } from '@/types/api'
 const form = defineModel<HostFormData>({ required: true })
 const props = defineProps<{
   groups: HostGroup[]
+  disabled: boolean
   jumpHosts: JumpHost[]
   jumpHostsLoading: boolean
   jumpHostsLoaded: boolean
@@ -123,7 +124,7 @@ function fieldInvalid(field: keyof HostFormData): boolean {
         :id="`${formId}-key`"
         v-model="form.ssh_key_id"
         v-native-field-aria
-        :disabled="sshKeysLoading || !sshKeysLoaded"
+        :disabled="disabled || sshKeysLoading || !sshKeysLoaded"
         :placeholder="sshKeysLoading ? '加载中' : '请选择密钥'"
         class="full-width"
         :aria-invalid="fieldInvalid('ssh_key_id') ? 'true' : undefined"
@@ -153,7 +154,7 @@ function fieldInvalid(field: keyof HostFormData): boolean {
         v-native-field-aria
         clearable
         :value-on-clear="null"
-        :disabled="jumpHostsLoading || !jumpHostsLoaded"
+        :disabled="disabled || jumpHostsLoading || !jumpHostsLoaded"
         placeholder="不使用跳板机"
         class="full-width"
         :aria-invalid="fieldInvalid('jump_host_id') ? 'true' : undefined"

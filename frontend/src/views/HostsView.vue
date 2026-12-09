@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  ElAlert, ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElInput,
+  ElAlert, ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElForm, ElInput,
   ElLoading, ElMessage, ElMessageBox,
   ElTable, ElTableColumn, type TableColumnCtx,
 } from 'element-plus'
@@ -9,6 +9,7 @@ import { createHost, deleteHost, getHost, listGroups, listHostsPage, updateHost 
 import { listJumpHosts } from '@/api/jump_hosts'
 import { listSSHKeys } from '@/api/ssh_keys'
 import HostSSHStatus from '@/components/HostSSHStatus.vue'
+import TestStatus from '@/components/TestStatus.vue'
 import { useSSHConnectionTest } from '@/components/sshConnectionTest'
 import BatchSSHConnectionDialog from '@/components/BatchSSHConnectionDialog.vue'
 import ListPagination from '@/components/ListPagination.vue'
@@ -120,6 +121,10 @@ const groupsLoadFailed = ref(false)
 const dialogError = ref('')
 const formRoot = ref<HTMLElement | null>(null)
 const saving = ref(false)
+const formTesting = ref(false)
+const formTestHost = ref<Host | null>(null)
+const formBusy = computed(() => saving.value || formTesting.value)
+const formTestDisplay = computed(() => formTestHost.value ? connectionTestDisplay(formTestHost.value) : null)
 const openingHost = ref(false)
 const hostDialog = ref(false)
 const basicInfoHost = ref<Host | null>(null)
@@ -187,6 +192,7 @@ function emptyHost(groupId: number | null): HostFormData {
 
 const hostForm = ref<HostFormData>(emptyHost(null))
 watch(() => ({ ...hostForm.value }), (next, previous) => {
+  formTestHost.value = null
   for (const key of Object.keys(next) as (keyof HostFormData)[]) {
     if (next[key] !== previous[key]) hostInvalidFields.value.delete(key)
   }
@@ -310,18 +316,22 @@ function openNewHost() {
   void refreshSSHKeys()
 }
 
+function fillHostForm(host: Host) {
+  editingHost.value = host
+  hostAuthChanged.value = false
+  hostForm.value = {
+    name: host.name, address: host.address, lan_ip: host.lan_ip ?? '', group_id: host.group_id,
+    username: host.username, port: host.port, auth_type: host.auth_type,
+    ssh_key_id: host.ssh_key_id, password: '', vip: host.vip ?? '',
+    jump_host_id: host.jump_host_id, remark: host.remark,
+  }
+}
+
 async function openEditHost(id: number) {
   openingHost.value = true
   try {
     const host = await getHost(id)
-    editingHost.value = host
-    hostAuthChanged.value = false
-    hostForm.value = {
-      name: host.name, address: host.address, lan_ip: host.lan_ip ?? '', group_id: host.group_id,
-      username: host.username, port: host.port, auth_type: host.auth_type,
-      ssh_key_id: host.ssh_key_id, password: '', vip: host.vip ?? '',
-      jump_host_id: host.jump_host_id, remark: host.remark,
-    }
+    fillHostForm(host)
     hostInvalidFields.value.clear()
     dialogError.value = ''
     hostDialog.value = true
@@ -411,8 +421,8 @@ function validateHost(): string | false {
   return ''
 }
 
-async function saveHost() {
-  if (saving.value) return
+async function saveHost(testAfterSave = false) {
+  if (formBusy.value || (testAfterSave && testing.value)) return
   const groupId = hostForm.value.group_id
   if (groupId === '' || !Number.isInteger(groupId) || groupId <= 0) {
     hostInvalidFields.value.clear()
@@ -438,16 +448,28 @@ async function saveHost() {
   if (form.auth_type === 'password' && form.password) body.password = form.password
 
   saving.value = true
+  formTesting.value = testAfterSave
   dialogError.value = ''
+  formTestHost.value = null
   try {
-    if (previous) await updateHost(previous.id, { ...body, version: previous.version })
-    else await createHost(body)
-    hostDialog.value = false
-    await Promise.all([refreshHosts(), refreshGroups()])
+    const saved = previous
+      ? await updateHost(previous.id, { ...body, version: previous.version })
+      : await createHost(body)
+    fillHostForm(saved)
+    if (testAfterSave) {
+      saving.value = false
+      formTestHost.value = saved
+      await testConnection({ target_type: 'host', target_id: saved.id, version: saved.version, name: hostDisplayName(saved) })
+    } else {
+      hostDialog.value = false
+      await refreshHosts()
+    }
+    await refreshGroups()
   } catch {
     showSystemError()
   } finally {
     saving.value = false
+    formTesting.value = false
   }
 }
 
@@ -582,11 +604,13 @@ function dateLabel(value: string) {
     <BatchSSHConnectionDialog v-model="batchDialog" :hosts="batchHosts" @status-changed="loadHosts" />
     <BatchHostBasicInfoDialog v-model="batchBasicInfoDialog" :hosts="batchHosts" @status-changed="loadHosts" />
     <HostBasicInfoDialog v-model="basicInfoDialog" :host="basicInfoHost" @saved="loadHosts" />
-     <ElDialog v-model="hostDialog" align-center :title="editingHost ? '编辑主机' : '新增主机'" width="min(var(--ui-dialog-width), calc(100vw - 32px))" class="host-dialog" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+     <ElDialog v-model="hostDialog" align-center :title="editingHost ? '编辑主机' : '新增主机'" width="min(var(--ui-dialog-width), calc(100vw - 32px))" class="host-dialog" :close-on-click-modal="false" :close-on-press-escape="!formBusy" :show-close="!formBusy">
+       <ElForm :disabled="formBusy" @submit.prevent="saveHost()">
        <div ref="formRoot" class="ui-form host-form">
          <ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon data-form-error tabindex="-1" />
          <HostForm
            v-model="hostForm"
+           :disabled="formBusy"
            :groups="groups"
            :jump-hosts="jumpHosts"
            :jump-hosts-loading="jumpHostsLoading"
@@ -599,11 +623,34 @@ function dateLabel(value: string) {
            :errors="fieldErrors"
          />
       </div>
-      <template #footer><ElButton :disabled="saving" @click="hostDialog = false">取消</ElButton><ElButton type="primary" :loading="saving" @click="saveHost">保存</ElButton></template>
+      </ElForm>
+      <template #footer>
+        <div class="host-form-footer">
+          <div role="status" aria-live="polite">
+            <TestStatus v-if="formTestDisplay" v-bind="formTestDisplay" />
+          </div>
+          <div class="ui-toolbar-right host-form-actions">
+            <ElButton :disabled="formBusy" @click="hostDialog = false">取消</ElButton>
+            <ElButton :loading="formTesting" :disabled="saving || testing" @click="saveHost(true)">保存并测试连接</ElButton>
+            <ElButton type="primary" :loading="saving && !formTesting" :disabled="formTesting" @click="saveHost()">保存</ElButton>
+          </div>
+        </div>
+      </template>
     </ElDialog>
 </template>
 
 <style scoped>
+.host-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-space-4);
+  text-align: left;
+}
+.host-form-actions {
+  margin-left: auto;
+}
 .host-row-actions {
   display: flex;
   align-items: center;

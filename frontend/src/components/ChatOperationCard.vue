@@ -112,56 +112,116 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
   <ElDialog
     :model-value="open && visible"
     :title="proposal.status === 'pending' ? '确认运维计划' : '运维计划'"
-    width="min(var(--ui-dialog-width), calc(100vw - 32px))"
+    class="operation-dialog"
+    body-class="operation-dialog-body" footer-class="operation-dialog-footer"
     align-center append-to-body :close-on-click-modal="false"
     @update:model-value="!$event && close()"
     @close="emit('close')"
     @opened="focusPlan"
     @closed="finishClose"
   >
-    <div ref="planContent" class="operation-plan" tabindex="0" aria-label="完整运维计划">
-      <strong>{{ proposal.name }}</strong>
-      <p>以下命令将在各目标主机上按步骤依次执行；任一步骤非 0 退出或失败，立即停止后续步骤和后续目标主机。</p>
-      <p>本次确认仅执行此处展示的当前命令。取消、中止或连接断开后，远端可能已执行，结果可能未知，不代表已回滚；不会自动重试。</p>
-      <p>关闭此窗口仅收起计划，不会拒绝或执行任务。</p>
-      <strong>全部目标主机（{{ proposal.hosts.length }}）</strong>
-      <ol class="operation-targets">
-        <li v-for="host in proposal.hosts" :key="host.id">{{ host.name }} · {{ host.address }} <span class="ui-text-muted">（ID {{ host.id }} / 版本 {{ host.version }}）</span></li>
-      </ol>
-      <p v-if="!proposal.hosts.length" class="ui-text-muted">暂无目标主机，无法确认执行。</p>
-      <strong>全部命令（{{ proposal.commands.length }} 步）</strong>
-      <section v-for="(command, index) in proposal.commands" :key="index" class="operation-step">
-        <div class="ai-card-heading"><strong>{{ index + 1 }}. {{ command.name }}</strong><span class="ui-text-muted">时限 {{ command.timeout_seconds }} 秒</span></div>
-        <pre class="operation-code" tabindex="0" :aria-label="`步骤 ${index + 1} 完整命令`" translate="no"><code>{{ command.command }}</code></pre>
-      </section>
-      <p v-if="!proposal.commands.length" class="ui-text-muted">暂无命令，无法确认执行。</p>
+    <template #header="{ titleId }">
+      <div class="operation-summary">
+        <h2 :id="titleId" class="operation-dialog-title">{{ proposal.status === 'pending' ? '确认运维计划' : '运维计划' }}</h2>
+        <strong class="operation-plan-name">{{ proposal.name }}</strong>
+        <div class="operation-targets" tabindex="0" aria-label="全部目标主机">
+          <span class="operation-targets-label">目标主机</span>
+          <ul class="operation-target-list">
+            <li v-for="host in proposal.hosts" :key="host.id">{{ host.name }} · {{ host.address }}</li>
+          </ul>
+          <p v-if="!proposal.hosts.length">暂无目标主机，无法确认执行。</p>
+        </div>
+      </div>
+    </template>
+    <div class="operation-plan">
+      <h3 class="operation-commands-title">执行命令（{{ proposal.commands.length }}）</h3>
+      <div ref="planContent" class="operation-commands" tabindex="0" aria-label="完整命令，按步骤顺序执行">
+        <section v-for="(command, index) in proposal.commands" :key="index" class="operation-command" :aria-label="`步骤 ${index + 1} ${command.name}`">
+          <div class="operation-command-heading">
+            <h4 class="operation-command-name">{{ index + 1 }}. {{ command.name }}</h4>
+            <span class="operation-timeout">时限 {{ command.timeout_seconds }} 秒</span>
+          </div>
+          <pre class="operation-code operation-command-code" translate="no"><code>{{ command.command }}</code></pre>
+        </section>
+        <p v-if="!proposal.commands.length" class="ui-text-muted">暂无命令，无法确认执行。</p>
+      </div>
     </div>
     <template #footer>
-      <template v-if="proposal.status === 'pending'">
-        <ElButton :disabled="busy" @click="decide(false)">拒绝</ElButton>
-        <ElButton type="primary" :disabled="busy || !proposal.hosts.length || !proposal.commands.length" @click="decide(true)">确认并执行</ElButton>
-      </template>
-      <ElButton v-else @click="close">关闭</ElButton>
+      <div class="operation-footer">
+        <p class="operation-risk">失败或结果未知时停止后续执行，不自动重试。<br>中止或断连不代表回滚，远端命令可能已执行。</p>
+        <div class="ai-proposal-actions operation-dialog-actions">
+          <template v-if="proposal.status === 'pending'">
+            <ElButton :disabled="busy" @click="decide(false)">拒绝</ElButton>
+            <ElButton type="primary" :disabled="busy || !proposal.hosts.length || !proposal.commands.length" @click="decide(true)">确认并执行</ElButton>
+          </template>
+          <ElButton v-else @click="close">关闭</ElButton>
+        </div>
+      </div>
     </template>
   </ElDialog>
 </template>
 
 <style scoped>
-.operation-plan, .operation-host, .operation-step {
+.operation-summary, .operation-plan, .operation-host, .operation-step, .operation-command {
   min-width: 0;
   display: grid;
   gap: var(--ui-space-2);
   overflow-wrap: anywhere;
 }
-.operation-plan { gap: var(--ui-space-3); }
-.operation-plan p, .operation-host p, .operation-step p { margin: 0; }
+.operation-summary { gap: var(--ui-space-3); }
+.operation-dialog-title {
+  font-size: var(--ui-font-size-section);
+  line-height: var(--ui-line-height-section);
+}
+.operation-plan-name, .operation-commands-title, .operation-command-name {
+  margin: 0;
+  font-size: var(--ui-font-size-base);
+  line-height: var(--ui-line-height-base);
+  font-weight: 600;
+}
+.operation-targets {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  max-height: 88px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-font-size-base);
+  line-height: var(--ui-line-height-base);
+}
+.operation-targets-label { flex: none; }
+.operation-target-list { min-width: 0; margin: 0; padding: 0; list-style: none; }
+.operation-target-list li + li { margin-top: var(--ui-space-1); }
+.operation-targets p, .operation-plan p, .operation-host p, .operation-step p { margin: 0; }
+.operation-plan { min-height: 0; flex: 1; grid-template-rows: auto minmax(0, 1fr); gap: var(--ui-space-4); }
+.operation-commands {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.operation-command + .operation-command {
+  margin-top: var(--ui-space-4);
+  border-top: 1px solid var(--ui-border);
+  padding-top: var(--ui-space-4);
+}
+.operation-command-heading { display: flex; align-items: baseline; gap: var(--ui-space-2); }
+.operation-command-name { min-width: 0; flex: 1; }
+.operation-timeout, .operation-risk {
+  color: var(--ui-text-muted);
+  font-size: var(--ui-font-size-small);
+  line-height: var(--ui-line-height-small);
+}
+.operation-timeout { flex: none; font-variant-numeric: tabular-nums; }
+.operation-footer { width: 100%; min-width: 0; }
+.operation-risk { margin: 0; padding-bottom: var(--ui-space-4); text-align: left; overflow-wrap: anywhere; }
+.operation-dialog-actions { border-top: 1px solid var(--ui-border); padding-top: var(--ui-space-4); }
 .operation-host, .operation-step {
   border-top: 1px solid var(--ui-border);
   padding-top: var(--ui-space-3);
 }
 .operation-step .ai-card-heading strong { font-size: var(--ui-font-size-base); }
-.operation-targets { margin: 0; padding-left: var(--ui-space-6); }
-.operation-targets li + li { margin-top: var(--ui-space-2); }
 .operation-code {
   min-width: 0;
   max-width: 100%;
@@ -182,8 +242,20 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
   tab-size: 4;
 }
 .operation-code code { font: inherit; }
-.operation-plan:focus-visible, .operation-code:focus-visible {
-  outline: 2px solid var(--ui-primary);
-  outline-offset: -2px;
+.operation-command-code {
+  max-height: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
+.operation-targets:focus-visible, .operation-commands:focus-visible, .operation-code:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-primary);
+  outline-offset: var(--ui-focus-offset);
+}
+</style>
+
+<style>
+.operation-dialog { --ui-dialog-width: 960px; height: min(720px, calc(100dvh - 32px)); }
+.operation-dialog .operation-dialog-body { display: flex; flex: 1; overflow: hidden; border-top: 1px solid var(--ui-border); padding-top: var(--ui-space-4); }
+.operation-dialog .operation-dialog-footer { border-top: 1px solid var(--ui-border); padding-top: var(--ui-space-3); margin-top: var(--ui-space-4); }
 </style>

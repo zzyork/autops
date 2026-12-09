@@ -1,11 +1,11 @@
 import { ElMessage } from 'element-plus'
-import { RequestCancelledError, SSHConnectionFailedError, SYSTEM_ERROR_MESSAGE } from '@/api/http'
+import { RequestCancelledError, SYSTEM_ERROR_MESSAGE } from '@/api/http'
 
 const visibleErrors = new Set<string>()
 
 export function showRequestError(error?: unknown): void {
   if (error instanceof RequestCancelledError) return
-  const message = error instanceof SSHConnectionFailedError ? error.message : SYSTEM_ERROR_MESSAGE
+  const message = SYSTEM_ERROR_MESSAGE
   if (visibleErrors.has(message)) return
   visibleErrors.add(message)
   ElMessage({
@@ -13,7 +13,7 @@ export function showRequestError(error?: unknown): void {
     type: 'error',
     placement: 'top',
     offset: 16,
-    duration: error instanceof SSHConnectionFailedError ? 6000 : 3000,
+    duration: 3000,
     onClose: () => { visibleErrors.delete(message) },
   })
 }

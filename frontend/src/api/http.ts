@@ -2,7 +2,7 @@ import type { SSHIdentityTarget } from '@/types/sshIdentity'
 
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
 
-export const SYSTEM_ERROR_MESSAGE = '系统异常'
+export const SYSTEM_ERROR_MESSAGE = '当前服务异常，请稍后再试/联系管理员或开发者'
 
 export class HttpError extends Error {
   constructor() {
