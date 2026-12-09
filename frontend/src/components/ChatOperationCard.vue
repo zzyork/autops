@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { ElButton, ElDialog, ElTag } from 'element-plus'
+import { SYSTEM_ERROR_MESSAGE } from '@/api/http'
 import type { InspectionProposal, OperationResultStatus, OperationStatus } from '@/types/ai'
 import type { ExecutionState } from '@/types/executionStatus'
 
@@ -11,13 +12,6 @@ const pendingDecision = shallowRef<boolean | null>(null)
 const statusLabels: Record<OperationStatus | OperationResultStatus, string> = {
   queued: '等待执行', running: '正在执行', succeeded: '执行成功', failed: '执行失败',
   unknown: '结果未知', interrupted: '已中止', skipped: '未执行',
-}
-const errorLabels: Record<string, string> = {
-  timeout: '执行或连接超时', connection: 'SSH 连接失败', authentication: 'SSH 身份认证失败',
-  configuration: '连接配置不可用', host_key_required: '需要确认 SSH 服务器身份',
-  asset_changed: '主机资产已变更', interrupted: '执行已中止', output_limit: '命令输出达到上限',
-  exit_status: '命令以非 0 状态退出', internal: '内部错误', unknown: '执行结果未知',
-  server_restarted: '应用服务重启，执行过程被中断', dispatch_failed: '任务分派失败', not_executed: '未执行',
 }
 const completeResults = computed(() => !!props.proposal.execution?.hosts.length
   && props.proposal.execution.hosts.every((host) => host.steps.length > 0))
@@ -41,10 +35,6 @@ function executionState(status: OperationStatus | OperationResultStatus, hasResu
   if (status === 'succeeded') return hasResults ? 'completed' : 'incomplete'
   if (status === 'interrupted') return 'aborted'
   return 'incomplete'
-}
-function errorLabel(code: string): string {
-  if (Object.prototype.hasOwnProperty.call(errorLabels, code)) return `${errorLabels[code]}（${code}）`
-  return code
 }
 function close(): void {
   pendingDecision.value = null
@@ -83,30 +73,8 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
     </div>
     <template v-if="proposal.status === 'confirmed'">
       <p v-if="uncertain" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete" role="status">任务可能已经在远端执行，取消或断连不代表回滚。结果未知的命令不会自动重试，请先核对远端状态。</p>
-      <p v-if="proposal.execution?.error_code" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete" role="status">任务原因：{{ errorLabel(proposal.execution.error_code) }}</p>
+      <p v-else-if="proposal.execution?.status === 'failed'" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete" role="status">{{ SYSTEM_ERROR_MESSAGE }}</p>
       <p v-if="!proposal.execution || !proposal.execution.hosts.length" class="ui-text-muted" role="status">{{ proposal.execution?.status === 'running' ? '正在执行，等待主机与步骤结果…' : '暂无主机与步骤结果，执行结果尚未确认。' }}</p>
-      <section v-for="host in proposal.execution?.hosts ?? []" :key="host.id" class="operation-host" :aria-label="`${host.name} 执行结果`">
-        <div class="ai-card-heading">
-          <strong>{{ host.name }} · {{ host.address }}</strong>
-          <span class="ui-execution-status" :data-execution-state="executionState(host.status, host.steps.length > 0)">{{ host.status === 'succeeded' && !host.steps.length ? '步骤结果为空，尚未确认' : statusLabels[host.status] }}</span>
-        </div>
-        <p v-if="host.error_code" class="ui-text-muted">主机原因：{{ errorLabel(host.error_code) }}</p>
-        <p v-if="!host.steps.length" class="ui-text-muted">暂无步骤结果{{ host.status === 'running' || host.status === 'queued' ? '，等待执行结果…' : '，无法核对命令执行情况。' }}</p>
-        <section v-for="(step, index) in host.steps" :key="index" class="operation-step" :aria-label="`步骤 ${index + 1} ${step.name}`">
-          <div class="ai-card-heading">
-            <strong>{{ index + 1 }}. {{ step.name }}</strong>
-            <span class="ui-execution-status" :data-execution-state="executionState(step.status)">{{ statusLabels[step.status] }}</span>
-            <span class="ui-text-muted">退出码：{{ step.exit_status === null ? '尚未取得' : step.exit_status }}</span>
-          </div>
-          <p v-if="step.error_code" class="ui-text-muted">步骤原因：{{ errorLabel(step.error_code) }}</p>
-          <p class="ui-text-muted">标准输出（stdout）</p>
-          <pre v-if="step.stdout" class="operation-code" tabindex="0" :aria-label="`${host.name} 步骤 ${index + 1} 标准输出`" translate="no"><code>{{ step.stdout }}</code></pre>
-          <p v-else class="ui-text-muted">{{ step.status === 'queued' || step.status === 'running' ? '等待输出…' : '无标准输出' }}</p>
-          <p class="ui-text-muted">标准错误（stderr）</p>
-          <pre v-if="step.stderr" class="operation-code" tabindex="0" :aria-label="`${host.name} 步骤 ${index + 1} 标准错误`" translate="no"><code>{{ step.stderr }}</code></pre>
-          <p v-else class="ui-text-muted">{{ step.status === 'queued' || step.status === 'running' ? '等待输出…' : '无标准错误输出' }}</p>
-        </section>
-      </section>
     </template>
   </section>
   <ElDialog
@@ -162,7 +130,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
 </template>
 
 <style scoped>
-.operation-summary, .operation-plan, .operation-host, .operation-step, .operation-command {
+.operation-summary, .operation-plan, .operation-command {
   min-width: 0;
   display: grid;
   gap: var(--ui-space-2);
@@ -193,7 +161,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
 .operation-targets-label { flex: none; }
 .operation-target-list { min-width: 0; margin: 0; padding: 0; list-style: none; }
 .operation-target-list li + li { margin-top: var(--ui-space-1); }
-.operation-targets p, .operation-plan p, .operation-host p, .operation-step p { margin: 0; }
+.operation-targets p, .operation-plan p { margin: 0; }
 .operation-plan { min-height: 0; flex: 1; grid-template-rows: auto minmax(0, 1fr); gap: var(--ui-space-4); }
 .operation-commands {
   min-height: 0;
@@ -217,11 +185,6 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
 .operation-footer { width: 100%; min-width: 0; }
 .operation-risk { margin: 0; padding-bottom: var(--ui-space-4); text-align: left; overflow-wrap: anywhere; }
 .operation-dialog-actions { border-top: 1px solid var(--ui-border); padding-top: var(--ui-space-4); }
-.operation-host, .operation-step {
-  border-top: 1px solid var(--ui-border);
-  padding-top: var(--ui-space-3);
-}
-.operation-step .ai-card-heading strong { font-size: var(--ui-font-size-base); }
 .operation-code {
   min-width: 0;
   max-width: 100%;

@@ -176,7 +176,7 @@
 | `frontend/src/api/ai.ts` | AI 配置、会话与操作接口调用。 |
 | `frontend/src/types/ai.ts` | AI 模型、会话与操作类型定义。 |
 | `frontend/src/components/ChatProposalCard.vue` | AI 巡检计划展示与确认卡片。 |
-| `frontend/src/components/ChatOperationCard.vue` | AI 非巡检计划确认弹窗、完整命令及逐主机执行结果展示。 |
+| `frontend/src/components/ChatOperationCard.vue` | AI 非巡检计划摘要与执行状态、确认弹窗及完整命令审阅；原始执行输出不在对话卡片展示。 |
 | `frontend/src/components/ChatTaskCard.vue` | 对话关联巡检任务的状态、AI 报告原位展开与巡检记录入口卡片。 |
 | `frontend/src/components/DisclosurePanel.vue` | 共用可展开详情面板。 |
 | `frontend/src/components/ModelConnectionDialog.vue` | 模型连接新增与编辑弹窗。 |
