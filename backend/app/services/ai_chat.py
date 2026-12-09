@@ -71,6 +71,7 @@ SYSTEM = ("你是运维助手。只能从本轮 query_assets 查询到的资产�
           "用户明确要求巡检时调用 prepare_inspection；非巡检的查看、日志读取、状态查询及原因调查调用 execute_readonly 直接远程执行，不形成计划、不要求操作确认，不能擅自改为巡检。"
           "用户只要求检查原因时只能执行只读诊断，不得附加启动、修改配置等修复操作。"
           "仅非破坏性修改调用 prepare_operation，成功返回 proposal 后才能告知用户已准备计划及确认框；查看不调用此工具。"
+          "后端按实际命令分类分流；工具返回 record_id 和执行结果时表示直接查看，不是待确认计划，不得要求用户确认。"
           "停止、删除、终止进程、重启、关机、清空、格式化等破坏性操作禁止形成计划或执行，即使用户要求或确认也拒绝，禁止以脚本或间接执行绕过。"
           "支持查看 cat/head/tail/grep/ls/ps/df/free/ss、systemctl status/show/cat、journalctl、ip show 和 docker ps/logs/inspect；"
           "修改支持 systemctl enable（明确.service且不带--now）/daemon-reload、mkdir/touch/chmod/chown。服务或容器启动、重载等间接执行无法可靠判定副作用，拒绝形成计划或执行。"
@@ -244,7 +245,7 @@ class ChatManager:
     def execute_tool(self, session_id: str, name: str, args: dict, ledger: dict[int, dict],
                      pending: list[dict], *, readable_task_ids: set[str] | None = None,
                      cancel: threading.Event | None = None, deadline: float | None = None,
-                     readonly_record_id: int | None = None) -> dict:
+                     readonly_message_id: int | None = None) -> dict:
         with self.sessions() as session:
             if name == "query_assets":
                 if set(args) - {"group", "host"} or any(not isinstance(value, str) or len(value) > 100 for value in args.values()):
@@ -292,11 +293,16 @@ class ChatManager:
                     kinds = [validate_command(command.command)[0] for command in data.commands]
                 except ValueError as exc:
                     return {"error": str(exc)}
-                if name == "execute_readonly":
-                    if "modify" in kinds:
-                        return {"error": "修改命令须先形成计划并由用户独立确认，未执行"}
-                    if readonly_record_id is None:
+                if "modify" not in kinds:
+                    if readonly_message_id is None:
                         return {"error": "查看执行记录未建立，未执行"}
+                    # 路径由命令性质决定；模型误选计划工具也不能让纯查看进入确认流程。
+                    entry = AIToolHistory(session_id=session_id, message_id=readonly_message_id, call_id=uuid4().hex,
+                                          name="readonly_execution", arguments=args,
+                                          result={"execution": {"status": "queued", "hosts": []}})
+                    session.add(entry)
+                    session.commit()
+                    readonly_record_id = entry.id
                     session.rollback()
 
                     def save(execution: dict) -> None:
@@ -314,10 +320,14 @@ class ChatManager:
                     try:
                         result = self.operations.readonly(session_id, data, hosts, save=save, cancel=cancel, deadline=deadline)
                     except HTTPException:
-                        return {"error": "当前服务异常，请稍后再试/联系管理员或开发者", "executed": False}
+                        result = {"error": "当前服务异常，请稍后再试/联系管理员或开发者", "executed": False}
+                        entry = session.get(AIToolHistory, readonly_record_id)
+                        entry.result = result
+                        session.commit()
+                        return result
                     return readonly_summary(result, readonly_record_id)
-                if "modify" not in kinds:
-                    return {"error": "查看命令无需形成计划，请调用 execute_readonly 直接远程执行"}
+                if name == "execute_readonly":
+                    return {"error": "修改命令须先形成计划并由用户独立确认，未执行"}
                 proposal = {"id": str(uuid4()), "kind": "operation", "name": data.name, "hosts": hosts,
                             "checks": [], "commands": [command.model_dump() for command in data.commands],
                             "status": "pending", "task_id": None, "execution": None}
@@ -592,24 +602,9 @@ class ChatManager:
                         raise ProviderError("模型测试未通过，不能调用运维工具")
                 if cancel and cancel.is_set():
                     raise ProviderError("请求已取消")
-                readonly_record_id = None
-                if call["name"] == "execute_readonly":
-                    with self.sessions() as storage:
-                        entry = AIToolHistory(session_id=session_id, message_id=user_id, call_id=uuid4().hex,
-                                              name="readonly_execution", arguments=call["arguments"],
-                                              result={"execution": {"status": "queued", "hosts": []}},
-                                              round_index=state["rounds"] - 1, call_index=index, assistant_text="")
-                        storage.add(entry)
-                        storage.commit()
-                        readonly_record_id = entry.id
                 result = self.execute_tool(session_id, call["name"], call["arguments"], state["ledger"], state["pending"],
                                            readable_task_ids=readable_task_ids, cancel=cancel, deadline=deadline,
-                                           readonly_record_id=readonly_record_id)
-                if readonly_record_id is not None and "record_id" not in result:
-                    with self.sessions() as storage:
-                        entry = storage.get(AIToolHistory, readonly_record_id)
-                        entry.result = result
-                        storage.commit()
+                                           readonly_message_id=user_id)
                 state["calls"].append({"call_id": call["id"], "name": call["name"],
                                         "arguments": call["arguments"], "result": result,
                                         "round_index": state["rounds"] - 1, "call_index": index,
