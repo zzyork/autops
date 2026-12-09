@@ -86,10 +86,11 @@
 | `backend/app/ai_models.py` | AI 模型连接、会话、巡检及非巡检命令计划与执行结果数据库模型。 |
 | `backend/app/core/migrations/ai.py` | AI 业务数据库结构迁移。 |
 | `backend/app/schemas/ai.py` | AI 配置、会话与操作接口数据模型。 |
-| `backend/app/repositories/ai.py` | AI 配置、会话、消息分支历史与巡检计划持久化。 |
+| `backend/app/repositories/ai.py` | AI 配置、会话、消息分支、巡检计划及直接查看执行历史持久化。 |
 | `backend/app/services/ai_provider.py` | OpenAI 兼容与 Anthropic 模型调用协议适配。 |
-| `backend/app/services/ai_chat.py` | AI 对话与运维工具调用编排。 |
-| `backend/app/services/ai_operations.py` | 已确认非巡检命令计划的 SSH 执行、结果持久化、取消与重启恢复。 |
+| `backend/app/services/ai_chat.py` | AI 对话、查看直执行、修改计划、会话执行记录分段读取及运维工具编排。 |
+| `backend/app/services/ai_command_policy.py` | AI 命令的有限语法分类、破坏性/间接执行拒绝及字面量命令重建。 |
+| `backend/app/services/ai_operations.py` | 查看命令直执行及已确认修改计划的共用 SSH 执行、互斥、取消和结果保存。 |
 | `backend/app/services/ai_feature_models.py` | AI 对话与巡检汇报的模型选择、响应 token 额度配置管理。 |
 | `backend/app/api/v1/endpoints/ai.py` | AI 模型配置、会话与操作管理接口。 |
 | `backend/app/api/__init__.py` | 声明 HTTP 接口包。 |

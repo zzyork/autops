@@ -88,7 +88,7 @@ def branch_session(session: Session, source: AISession, message_id: int, include
                       if user.role == "user" and assistant.role == "assistant"
                       and user.status == assistant.status == "completed"}
     for entry in history(session, source.id):
-        if entry.message_id in complete_turns:
+        if entry.message_id in complete_turns and entry.name != "readonly_execution":
             session.add(AIToolHistory(session_id=branch.id, message_id=message_ids[entry.message_id],
                                       call_id=entry.call_id, round_index=entry.round_index,
                                       call_index=entry.call_index, assistant_text=entry.assistant_text,
@@ -202,7 +202,11 @@ def replace_turn(session: Session, conversation: AISession, user: AIMessage, con
                     if entry.name in ("prepare_inspection", "prepare_operation") and isinstance(entry.result.get("proposal"), dict)
                     and isinstance(entry.result["proposal"].get("id"), str)}
     session.execute(delete(AIToolHistory).where(
-        AIToolHistory.session_id == conversation.id, AIToolHistory.message_id >= user.id))
+        AIToolHistory.session_id == conversation.id, AIToolHistory.message_id >= user.id,
+        AIToolHistory.name != "readonly_execution"))
+    session.execute(update(AIToolHistory).where(
+        AIToolHistory.session_id == conversation.id, AIToolHistory.message_id > user.id,
+        AIToolHistory.name == "readonly_execution").values(message_id=user.id))
     if proposal_ids:
         session.execute(delete(AIProposal).where(
             AIProposal.session_id == conversation.id, AIProposal.id.in_(proposal_ids),
@@ -231,30 +235,37 @@ def save_operation_execution(session: Session, proposal_id: str, execution: dict
     session.commit()
 
 
+def interrupted_execution(value: dict) -> dict:
+    execution = deepcopy(value)
+    uncertain = False
+    for host in execution["hosts"]:
+        for step in host["steps"]:
+            if step["status"] == "running":
+                step["status"], step["error_code"] = "unknown", "server_restarted"
+            elif step["status"] == "queued":
+                step["status"], step["error_code"] = "skipped", "not_executed"
+        if any(step["status"] == "unknown" for step in host["steps"]):
+            host["status"], host["error_code"] = "unknown", "server_restarted"
+            uncertain = True
+        elif host["steps"] and all(step["status"] == "succeeded" for step in host["steps"]):
+            host["status"], host["error_code"] = "succeeded", None
+        elif host["status"] in ("queued", "running"):
+            host["status"], host["error_code"] = "skipped", "server_restarted"
+    if execution["hosts"] and all(host["status"] == "succeeded" for host in execution["hosts"]):
+        execution["status"], execution["error_code"] = "succeeded", None
+    else:
+        execution["status"] = "unknown" if uncertain else "interrupted"
+        execution["error_code"] = "server_restarted"
+    return execution
+
+
 def interrupt_operations(session: Session) -> None:
     for proposal in session.scalars(select(AIProposal).where(
             AIProposal.kind == "operation", AIProposal.status == "confirmed")):
-        if not proposal.execution or proposal.execution["status"] not in ("queued", "running"):
-            continue
-        execution = deepcopy(proposal.execution)
-        uncertain = False
-        for host in execution["hosts"]:
-            for step in host["steps"]:
-                if step["status"] == "running":
-                    step["status"], step["error_code"] = "unknown", "server_restarted"
-                elif step["status"] == "queued":
-                    step["status"], step["error_code"] = "skipped", "not_executed"
-            if any(step["status"] == "unknown" for step in host["steps"]):
-                host["status"], host["error_code"] = "unknown", "server_restarted"
-                uncertain = True
-            elif host["steps"] and all(step["status"] == "succeeded" for step in host["steps"]):
-                host["status"], host["error_code"] = "succeeded", None
-            elif host["status"] in ("queued", "running"):
-                host["status"], host["error_code"] = "skipped", "server_restarted"
-        if execution["hosts"] and all(host["status"] == "succeeded" for host in execution["hosts"]):
-            execution["status"], execution["error_code"] = "succeeded", None
-        else:
-            execution["status"] = "unknown" if uncertain else "interrupted"
-            execution["error_code"] = "server_restarted"
-        proposal.execution = execution
+        if proposal.execution and proposal.execution["status"] in ("queued", "running"):
+            proposal.execution = interrupted_execution(proposal.execution)
+    for entry in session.scalars(select(AIToolHistory).where(AIToolHistory.name == "readonly_execution")):
+        execution = entry.result.get("execution")
+        if execution and execution["status"] in ("queued", "running"):
+            entry.result = {**entry.result, "execution": interrupted_execution(execution)}
     session.commit()
