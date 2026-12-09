@@ -227,10 +227,12 @@ class ChatManager:
 
     def provider(self, record: AIConnection, messages: list[dict], tools: list[dict],
                  on_token: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
-                 deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS) -> Reply:
+                 deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS, *,
+                 allow_tool_calls: bool = True) -> Reply:
         key = self.cipher.decrypt(record.api_key_encrypted.encode()).decode() if record.api_key_encrypted else None
         return model_request(self.client, record.protocol, record.base_url, record.model, key, messages, tools,
-                             on_token=on_token, cancel=cancel, deadline=deadline, max_tokens=max_tokens)
+                             on_token=on_token, cancel=cancel, deadline=deadline, max_tokens=max_tokens,
+                             allow_tool_calls=allow_tool_calls)
 
     def test(self, record: AIConnection) -> tuple[str, str]:
         chat = tool = "failed"
@@ -590,10 +592,16 @@ class ChatManager:
                 raise ProviderError("模型请求超时")
             if cancel and cancel.is_set():
                 raise ProviderError("请求已取消")
+            allow_tool_calls = tool_enabled and state["rounds"] < MAX_ROUNDS - 1
+            if tool_enabled and not allow_tool_calls:
+                state["messages"][0]["content"] += (
+                    "\n本次请求已进入最终答复阶段，不得再调用工具。仅依据已经取得并读取的证据回答当前问题；"
+                    "尚未读取、尚未执行或无法确认的范围须如实说明，不能声称已完成全部调查或操作。")
             reply = self.provider(record, state["messages"], TOOLS if tool_enabled else [],
                                   on_token=None if tool_enabled else on_token,
-                                  cancel=cancel, deadline=deadline, max_tokens=max_tokens)
-            if reply.calls and not tool_enabled:
+                                  cancel=cancel, deadline=deadline, max_tokens=max_tokens,
+                                  allow_tool_calls=allow_tool_calls)
+            if reply.calls and not allow_tool_calls:
                 raise ProviderError("未授权工具调用")
             state["reply"] = reply
             # 工具调用可能晚于正文到达；确认本轮为最终答复后才向用户发送，避免过程文字先泄露再撤回。

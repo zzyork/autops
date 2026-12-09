@@ -28,7 +28,7 @@ from ....services.ai_feature_models import (config_guard, feature_connection, lo
                                            save_feature_models)
 from ....schemas.inspections import InspectionInput
 from ....services.inspection_rules import load_rules
-from ....services.ai_provider import MAX_TOTAL_SECONDS
+from ....services.ai_provider import MAX_TOTAL_SECONDS, ProviderError
 
 router = APIRouter(prefix="/ai", tags=["AI 运维"])
 logger = logging.getLogger(__name__)
@@ -309,7 +309,10 @@ def stream_chat(session_id: UUID, request: Request, cancelled: threading.Event,
                               deadline=deadline)
             enqueue("done", detail)
         except Exception as exc:
-            logger.error("AI session %s failed: %s", session_id, type(exc).__name__)
+            # 复用巡检分析的受控原因日志；其他异常仅记录类型，避免泄露底层请求或凭据。
+            reason = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
+            logger.error("AI session %s failed after %.1fs: %s: %s", session_id,
+                         MAX_TOTAL_SECONDS - (deadline - time.monotonic()), type(exc).__name__, reason)
             try:
                 enqueue("error", None)
             except RuntimeError:

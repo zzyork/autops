@@ -37,7 +37,7 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
              deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS,
               max_text: int = MAX_TEXT, max_response: int = MAX_RESPONSE,
                read_timeout_seconds: int = DEFAULT_READ_TIMEOUT_SECONDS,
-               max_context: int = MAX_CONTEXT) -> Reply:
+               max_context: int = MAX_CONTEXT, *, allow_tool_calls: bool = True) -> Reply:
     if type(max_tokens) is not int or not MIN_OUTPUT_TOKENS <= max_tokens <= MAX_OUTPUT_TOKENS:
         raise ProviderError("模型输出限额无效")
     if (type(max_text) is not int or not 1 <= max_text <= MAX_TEXT_BUDGET
@@ -81,6 +81,9 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
         if tools:
             body["tools"] = [{"name": item["name"], "description": item["description"],
                                "input_schema": item["parameters"]} for item in tools]
+    if tools and not allow_tool_calls:
+        # 历史工具消息仍需要定义；只禁止本次响应发起新的调用。
+        body["tool_choice"] = "none" if protocol == "openai_compatible" else {"type": "none"}
     context_size = len(json.dumps(body, ensure_ascii=False))
     if context_size > max_context:
         raise ProviderError(f"会话内容超出限制（{context_size}/{max_context} 字符）")
