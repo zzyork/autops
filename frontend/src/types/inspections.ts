@@ -99,6 +99,8 @@ export interface AnalysisIssue {
 export interface DiagnosticObservation {
   host_name: string
   address: string
+  host_run_id?: string | null
+  port?: number | null
   source: string
   occurrences: number
   first_time: string | null
@@ -117,6 +119,8 @@ export interface AnalysisEvidence {
   kind: 'host' | 'check' | 'finding' | 'log'
   host_name: string
   address: string
+  host_run_id?: string | null
+  port?: number | null
   check_title: string
   source: string
   content: string

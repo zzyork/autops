@@ -34,6 +34,7 @@ class InspectionHostRun(Base):
     task_id: Mapped[str] = mapped_column(ForeignKey("inspection_tasks.id", ondelete="CASCADE"), index=True)
     position: Mapped[int]
     host_id: Mapped[int]
+    asset_created_at: Mapped[datetime | None]
     host_name: Mapped[str]
     address: Mapped[str]
     port: Mapped[int]

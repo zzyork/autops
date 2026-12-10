@@ -45,6 +45,7 @@ class JumpHostInput(BaseModel):
 
 class JumpHostUpdate(JumpHostInput):
     version: int = Field(gt=0)
+    created_at: datetime
 
 
 class JumpHostResponse(BaseModel):

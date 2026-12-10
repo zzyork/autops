@@ -11,8 +11,8 @@ import { focusFormFeedback } from '@/components/formFeedback'
 import ListPagination from '@/components/ListPagination.vue'
 import { useServerPagination } from '@/components/serverPagination'
 import { workspaceVisibleKey } from '@/components/workspace'
-import { createMessageBranch, createSession, decideProposal, deleteSession, getFeatureModels, getSession, getSessionActivity, listConnections, listSessionsPage, regenerateMessage, registerOperation, sendMessage, stopSession } from '@/api/ai'
-import { SSHConnectionFailedError } from '@/api/http'
+import { createMessageBranch, createSession, decideProposal, deleteSession, getFeatureModels, getSession, getSessionActivity, listConnections, listSessionsPage, regenerateMessage, sendMessage, stopSession, withRegisteredOperation } from '@/api/ai'
+import { RequestCancelledError, SSHConnectionFailedError } from '@/api/http'
 import { showRequestError } from '@/components/feedback'
 import { timeLabel } from '@/components/timeDisplay'
 import type { ChatMessage, ChatSession, FeatureModelsConfig, ModelConnection, SessionActivity, SessionSummary } from '@/types/ai'
@@ -549,22 +549,22 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
       void loadSessions()
     }
     operation.value = 'send'
-    const pending = registerOperation(id, controller.signal)
-    registration = pending
-    const operationId = await pending
-    if (!active || controller.signal.aborted || stopRequested.value) return
-    if (!sourceMessage) input.value = ''
+    const sessionId = id
     const onToken = (text: string): void => {
       if (active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value) streamingText.value += text
     }
-    let session: ChatSession
-    if (sourceMessage && source) {
-      session = await regenerateMessage(id, sourceMessage.id, {
-        content, expected_updated_at: source.updated_at, operation_id: operationId,
-      }, controller.signal, onToken)
-    } else {
-      session = await sendMessage(id, content, controller.signal, onToken, operationId)
-    }
+    const session = await withRegisteredOperation(sessionId, (operationId) => {
+      if (!sourceMessage) input.value = ''
+      return sourceMessage && source
+        ? regenerateMessage(sessionId, sourceMessage.id, {
+          content, expected_updated_at: source.updated_at, operation_id: operationId,
+        }, controller.signal, onToken)
+        : sendMessage(sessionId, content, controller.signal, onToken, operationId)
+    }, {
+      signal: controller.signal,
+      isCurrent: () => active && selectedId.value === sessionId && !stopRequested.value,
+      onRegister: (pending) => { registration = pending },
+    })
     if (!active || selectedId.value !== id || controller.signal.aborted) return
     detail.value = session
     if (sourceMessage) {
@@ -574,8 +574,8 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
     }
     void loadSessions()
   } catch (error) {
-    if (active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value && !stopPending.value) {
-      showRequestError(error)
+    showRequestError(error)
+    if (!(error instanceof RequestCancelledError) && active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value && !stopPending.value) {
       if (sourceMessage) {
         regenerationError.value = '本次重新生成结果未确认，请刷新对话核对后再操作。'
       } else {
@@ -618,28 +618,23 @@ async function decide(proposalId: string, approve: boolean) {
     const session = await decideProposal(id, proposalId, approve, {
       signal: controller.signal,
       isCurrent: () => active && selectedId.value === id && visible.value && pageVisible.value && !stopRequested.value,
-      onRegister: (pending) => {
-        decisionSubmitted = true
-        registration = pending
-      },
+      onRegister: (pending) => { registration = pending },
+      onSubmit: () => { decisionSubmitted = true },
     })
     if (!active || selectedId.value !== id || controller.signal.aborted) return
     detail.value = session
     void loadSessions()
   } catch (error) {
-    if (active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value && !stopPending.value) {
+    showRequestError(error)
+    if (!(error instanceof RequestCancelledError) && active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value && !stopPending.value) {
       if (error instanceof SSHConnectionFailedError) {
-        const host = error.target.target_type === 'host'
-          ? proposal.hosts.find((item) => item.id === error.target.target_id) : undefined
-        const hostLabel = host ? `${host.name}（${host.address}）：` : ''
         decisionError.value = {
           proposalId,
-          message: `${hostLabel}${error.message} 本次${proposal.kind === 'operation' ? '运维任务' : '巡检'}尚未提交，请检查连接后再次确认计划。`,
+          message: `本次${proposal.kind === 'operation' ? '运维任务' : '巡检'}尚未提交，请检查连接后再次确认计划。`,
         }
-      } else if (proposal.kind === 'operation') {
+      } else if (proposal.kind === 'operation' && decisionSubmitted) {
         decisionError.value = { proposalId, message: '运维计划的提交结果尚未确认，远端可能已执行，不会自动重试。请刷新核对任务和远端状态。' }
       }
-      showRequestError(error)
       if (await loadDetail(id, false)) void loadSessions()
     }
   }

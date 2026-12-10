@@ -392,12 +392,13 @@ async function save() {
         name,
         remark: form.value.remark.trim(),
         version: previous.version,
+        created_at: previous.created_at,
       };
       if (replaceKey.value) body.private_key = privateKey;
       if (uploadPublicKey.value) body.public_key = publicKeyContent;
-      await updateSSHKey(previous.id, body);
+      editing.value = await updateSSHKey(previous.id, body);
     } else {
-      await createSSHKey({
+      editing.value = await createSSHKey({
         name,
         remark: form.value.remark.trim(),
         private_key: privateKey,
@@ -474,7 +475,7 @@ async function remove(item: SSHKeySummary) {
     return;
   }
   try {
-    await deleteSSHKey(item.id);
+    await deleteSSHKey(item.id, item.version, item.created_at);
     await refresh();
   } catch {
     showSystemError();

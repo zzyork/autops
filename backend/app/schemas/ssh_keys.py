@@ -24,6 +24,7 @@ class SSHKeyInput(SSHKeyMetadata):
 
 class SSHKeyUpdate(SSHKeyMetadata):
     version: int = Field(gt=0)
+    created_at: datetime
     private_key: SecretStr | None = None
     public_key: str | None = None
 

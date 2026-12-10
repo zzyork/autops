@@ -18,4 +18,7 @@ export const getSSHKey = (id: number) => get<SSHKey>(`/ssh-keys/${id}`)
 export const getSSHKeyReferences = (id: number) => get<SSHKeyReferences>(`/ssh-keys/${id}/references`)
 export const createSSHKey = (body: SSHKeyInput) => request<SSHKey>('/ssh-keys', { method: 'POST', body })
 export const updateSSHKey = (id: number, body: SSHKeyUpdateInput) => request<SSHKey>(`/ssh-keys/${id}`, { method: 'PUT', body })
-export const deleteSSHKey = (id: number) => request<void>(`/ssh-keys/${id}`, { method: 'DELETE' })
+export function deleteSSHKey(id: number, version: number, createdAt: string) {
+  const params = new URLSearchParams({ version: String(version), created_at: createdAt })
+  return request<void>(`/ssh-keys/${id}?${params}`, { method: 'DELETE' })
+}

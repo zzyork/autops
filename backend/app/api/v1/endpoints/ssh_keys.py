@@ -1,10 +1,11 @@
-from datetime import timezone
+from datetime import datetime, timezone
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 
-from ...dependencies import Database, commit
+from ...dependencies import Database, commit, require_asset_version
 from ....core.ssh_keys import parse_private_key, validate_public_key
 from ....models import Host, JumpHost, SSHKey
 from ....repositories import assets as repository
@@ -75,9 +76,9 @@ def create_key(data: SSHKeyInput, request: Request, session: Database) -> SSHKey
 
 @router.put("/ssh-keys/{key_id}", response_model=SSHKeyResponse)
 def update_key(key_id: int, data: SSHKeyUpdate, request: Request, session: Database) -> SSHKeyResponse:
+    session.execute(text("BEGIN IMMEDIATE"))
     key = find_key(session, key_id)
-    if key.version != data.version:
-        raise HTTPException(409, STALE_MESSAGE)
+    require_asset_version(key, data.created_at, data.version, STALE_MESSAGE)
     if "private_key" in data.model_fields_set:
         if data.private_key is None:
             raise HTTPException(422, "替换私钥时不能为空")
@@ -108,8 +109,11 @@ def update_key(key_id: int, data: SSHKeyUpdate, request: Request, session: Datab
 
 
 @router.delete("/ssh-keys/{key_id}", status_code=204)
-def delete_key(key_id: int, session: Database) -> Response:
+def delete_key(key_id: int, session: Database, version: Annotated[int, Query(gt=0)],
+               created_at: Annotated[datetime, Query()]) -> Response:
+    session.execute(text("BEGIN IMMEDIATE"))
     key = find_key(session, key_id)
+    require_asset_version(key, created_at, version, STALE_MESSAGE)
     for model in (Host, JumpHost):
         if session.scalar(select(model.id).where(model.ssh_key_id == key_id).limit(1)) is not None:
             raise HTTPException(409, "密钥仍被资产引用，请先解除关联")

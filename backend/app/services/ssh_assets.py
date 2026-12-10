@@ -12,6 +12,10 @@ from ..repositories.ssh_connections import get_asset, get_key, get_trust
 from ..schemas.assets import validate_network_address
 
 
+def _snapshot(versions: list[tuple]) -> str:
+    return hashlib.sha256(json.dumps(versions).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class ConnectionPlan:
     target: SSHEndpoint
@@ -20,6 +24,34 @@ class ConnectionPlan:
     jump_name: str | None
     version: int
     snapshot: str
+
+    @property
+    def access_snapshot(self) -> str:
+        state = [self.snapshot, self.target.trusted_key, self.jump.trusted_key if self.jump else None]
+        return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def asset_snapshot(session: Session, target_type: str, target_id: int) -> str:
+    record = get_asset(session, target_type, target_id)
+    if record is None:
+        raise HTTPException(404, "资产不存在")
+    versions: list[tuple] = []
+
+    def append(asset: Host | JumpHost, kind: str) -> None:
+        versions.append((kind, asset.id, asset.version, asset.created_at.isoformat()))
+        if asset.auth_type == "key":
+            key = get_key(session, asset.ssh_key_id) if asset.ssh_key_id is not None else None
+            if key is None:
+                raise HTTPException(422, "资产连接配置或凭据无效")
+            versions.append(("ssh_key", key.id, key.version, key.created_at.isoformat()))
+
+    append(record, target_type)
+    if isinstance(record, Host) and record.jump_host_id is not None:
+        proxy = get_asset(session, "jump_host", record.jump_host_id)
+        if not isinstance(proxy, JumpHost):
+            raise HTTPException(422, "关联跳板机不存在")
+        append(proxy, "jump_host")
+    return _snapshot(versions)
 
 
 def resolve_plan(session: Session, cipher: Fernet, target_type: str, target_id: int, *,
@@ -37,6 +69,7 @@ def resolve_plan(session: Session, cipher: Fernet, target_type: str, target_id: 
                 raise ValueError("连接配置无效")
             password = None
             private_key = None
+            # 摘要与端点使用同一次读取的实例；不能另查依赖后给新凭据贴上旧版本。
             versions.append((kind, asset.id, asset.version, asset.created_at.isoformat()))
             need_credentials = not identity_probe or (
                 isinstance(record, Host) and kind == "jump_host" and
@@ -70,5 +103,4 @@ def resolve_plan(session: Session, cipher: Fernet, target_type: str, target_id: 
             raise HTTPException(422, "关联跳板机不存在")
         jump = endpoint(proxy, "jump_host")
         jump_name = proxy.name
-    snapshot = hashlib.sha256(json.dumps(versions).encode()).hexdigest()
-    return ConnectionPlan(target, jump, record.name, jump_name, record.version, snapshot)
+    return ConnectionPlan(target, jump, record.name, jump_name, record.version, _snapshot(versions))

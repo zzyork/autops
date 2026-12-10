@@ -88,6 +88,7 @@ class HostInput(BaseModel):
 
 class HostUpdate(HostInput):
     version: int = Field(gt=0)
+    created_at: datetime
 
 
 class HostResponse(BaseModel):

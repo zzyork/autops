@@ -1,14 +1,18 @@
+from datetime import datetime
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from ...dependencies import Database, commit, find_group
+from ...dependencies import Database, commit, find_group, require_asset_version
 from ....models import Host, JumpHost
 from ....repositories import assets as repository
 from ....repositories.ssh_connections import set_host_status
 from ....schemas.assets import HostInput, HostResponse, HostUpdate
 from ....schemas.host_basic_info import HostBasicInfoCollect, HostBasicInfoResponse, HostBasicInfoUpdate
 from ....schemas.pagination import DEFAULT_PAGE_SIZE, PageNumber, PageResponse, PageSize
+from ....services.ssh_assets import resolve_plan
 from .credentials import apply_connection
 
 router = APIRouter(tags=["资产管理"])
@@ -59,8 +63,7 @@ def create_host(data: HostInput, request: Request, session: Database) -> Host:
 def update_host(host_id: int, data: HostUpdate, request: Request, session: Database) -> Host:
     session.execute(text("BEGIN IMMEDIATE"))
     host = find_host(session, host_id)
-    if host.version != data.version:
-        raise HTTPException(409, "主机已被修改，请重新打开编辑页面")
+    require_asset_version(host, data.created_at, data.version, "主机已被修改，请重新打开编辑页面")
     connection_changed = data.password is not None or any(
         getattr(host, field) != getattr(data, field)
         for field in ("address", "vip", "port", "username", "auth_type", "ssh_key_id", "jump_host_id")
@@ -76,8 +79,12 @@ def update_host(host_id: int, data: HostUpdate, request: Request, session: Datab
 
 
 @router.delete("/hosts/{host_id}", status_code=204)
-def delete_host(host_id: int, session: Database) -> Response:
-    session.delete(find_host(session, host_id))
+def delete_host(host_id: int, session: Database, version: Annotated[int, Query(gt=0)],
+                created_at: Annotated[datetime, Query()]) -> Response:
+    session.execute(text("BEGIN IMMEDIATE"))
+    host = find_host(session, host_id)
+    require_asset_version(host, created_at, version, "主机已被修改，请重新打开编辑页面")
+    session.delete(host)
     commit(session)
     return Response(status_code=204)
 
@@ -88,11 +95,14 @@ def collect_basic_info(host_id: int, data: HostBasicInfoCollect, request: Reques
 
 
 @router.patch("/hosts/{host_id}/basic-info", response_model=HostResponse)
-def update_basic_info(host_id: int, data: HostBasicInfoUpdate, session: Database) -> Host:
+def update_basic_info(host_id: int, data: HostBasicInfoUpdate, request: Request, session: Database) -> Host:
     session.execute(text("BEGIN IMMEDIATE"))
     host = find_host(session, host_id)
     if host.version != data.version:
         raise HTTPException(409, "主机已被修改，请重新获取基础信息")
+    plan = resolve_plan(session, request.app.state.cipher, "host", host_id)
+    if plan.access_snapshot != data.access_snapshot:
+        raise HTTPException(409, "主机、凭据或服务器信任已变更，请重新获取")
     host.name = data.name
     host.lan_ip = data.lan_ip
     with session.no_autoflush:

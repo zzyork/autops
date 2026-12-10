@@ -94,27 +94,44 @@ export async function createMessageBranch(id: string, messageId: string, body: M
   if (!isChatSession(result) || result.id === id) throw new HttpError()
   return result
 }
-export async function registerOperation(id: string, signal?: AbortSignal): Promise<string> {
-  const result = await request<unknown>(`${sessionPath(id)}/operations`, { method: 'POST', signal })
+export async function registerOperation(id: string): Promise<string> {
+  const result = await request<unknown>(`${sessionPath(id)}/operations`, { method: 'POST' })
   if (!isRecord(result) || typeof result.operation_id !== 'string'
     || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.operation_id)) {
     throw new HttpError()
   }
   return result.operation_id
 }
-export async function decideProposal(sessionId: string, proposalId: string, approve: boolean, options: SSHIdentityOptions & {
+export const releaseOperation = (sessionId: string, operationId: string) => request<void>(`${sessionPath(sessionId)}/operations/${encodeURIComponent(operationId)}`, { method: 'DELETE' })
+
+type RegisteredOperationOptions = SSHIdentityOptions & {
   onRegister?: (pending: Promise<string>) => void
-} = {}) {
-  const execute = async () => {
+  onSubmit?: () => void
+}
+
+export async function withRegisteredOperation<T>(sessionId: string, submit: (operationId: string) => Promise<T>, options: RegisteredOperationOptions = {}): Promise<T> {
+  assertSSHRequestCurrent(options)
+  // 登记与释放不绑定页面取消信号，以便取得已接受的登记并完成针对性清理。
+  const pending = registerOperation(sessionId)
+  options.onRegister?.(pending)
+  const operationId = await pending
+  let submitted = false
+  try {
     assertSSHRequestCurrent(options)
-    const pending = registerOperation(sessionId, options.signal)
-    options.onRegister?.(pending)
-    const operationId = await pending
-    assertSSHRequestCurrent(options)
-    return chatSession(await request<unknown>(`${sessionPath(sessionId)}/proposals/${encodeURIComponent(proposalId)}/decision`, {
-      method: 'POST', body: { approve, operation_id: operationId }, timeoutMs: 120000, signal: options.signal,
-    }))
+    options.onSubmit?.()
+    submitted = true
+    return await submit(operationId)
+  } finally {
+    // 提交发出后结果可能未知，不能把请求失败当作未执行来清理。
+    if (!submitted) await releaseOperation(sessionId, operationId)
   }
+}
+
+export async function decideProposal(sessionId: string, proposalId: string, approve: boolean, options: RegisteredOperationOptions = {}) {
+  const execute = () => withRegisteredOperation(sessionId, async (operationId) =>
+    chatSession(await request<unknown>(`${sessionPath(sessionId)}/proposals/${encodeURIComponent(proposalId)}/decision`, {
+      method: 'POST', body: { approve, operation_id: operationId }, timeoutMs: 120000, signal: options.signal,
+    })), options)
   if (!approve) return execute()
   const session = await getSession(sessionId, options.signal)
   const proposal = session.proposals.find((item) => item.id === proposalId)

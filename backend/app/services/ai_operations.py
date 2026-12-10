@@ -112,7 +112,8 @@ class AIOperationManager:
         plans: list[ConnectionPlan] = []
         for host in hosts:
             plan = resolve_plan(session, self.cipher, "host", host["id"])
-            if plan.version != host["version"]:
+            if (plan.version != host["version"] or not host.get("asset_snapshot")
+                    or plan.snapshot != host["asset_snapshot"]):
                 raise HTTPException(409, "主机已变更，请重新准备运维计划")
             for endpoint in (plan.jump, plan.target):
                 if endpoint is not None and endpoint.trusted_key is None:

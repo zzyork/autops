@@ -100,6 +100,7 @@ async function save() {
       try {
         await saveHostBasicInfo(row.host.id, {
           version: row.result.version, name: row.result.name, lan_ip: row.ip,
+          access_snapshot: row.result.access_snapshot,
         })
         emit('status-changed')
         if (current !== sequence) return

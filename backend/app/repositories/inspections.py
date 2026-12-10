@@ -21,9 +21,19 @@ def get_host_run(session: Session, run_id: str) -> InspectionHostRun | None:
     return session.get(InspectionHostRun, run_id)
 
 
-def get_host_lan_ips(session: Session, host_ids: list[int]) -> dict[int, str | None]:
-    rows = session.execute(select(Host.id, Host.lan_ip).where(Host.id.in_(host_ids)))
-    return {host_id: lan_ip for host_id, lan_ip in rows}
+def get_host_lan_ips(session: Session, task_id: str) -> dict[int, str | None]:
+    rows = session.execute(
+        select(InspectionHostRun.host_id, Host.id, Host.lan_ip)
+        .outerjoin(Host, (Host.id == InspectionHostRun.host_id)
+                   & (Host.created_at == InspectionHostRun.asset_created_at))
+        .where(InspectionHostRun.task_id == task_id)
+    )
+    lan_ips: dict[int, str | None] = {}
+    for host_id, asset_id, lan_ip in rows:
+        if asset_id is None:
+            raise ValueError("无法确认巡检主机对应资产，无法导出报告")
+        lan_ips[host_id] = lan_ip
+    return lan_ips
 
 
 def get_group_name(session: Session, group_id: int) -> str:

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 
 import { useRouter } from 'vue-router'
 import { ElButton, ElTag } from 'element-plus'
 import { getInspectionAnalysis, getInspectionTask } from '@/api/inspections'
+import { SYSTEM_ERROR_MESSAGE } from '@/api/http'
 import { showRequestError } from '@/components/feedback'
 import { ensureSSHIdentities, wasSSHOperationStarted } from '@/api/sshIdentity'
 import { hostProgressLabel, inspectionFailureReason, isActiveRun, runLabel, runState } from '@/components/inspectionDisplay'
@@ -23,6 +24,8 @@ const loaded = ref(false)
 const loading = ref(false)
 const failedHosts = computed(() => task.value?.hosts.filter((host) => !isActiveRun(host.status)
   && host.status !== 'completed' && host.failure_code && host.failure_code !== 'host_key_required') ?? [])
+const serviceFailure = computed(() => failedHosts.value.some((host) => inspectionFailureReason(host.failure_code) === SYSTEM_ERROR_MESSAGE))
+const businessFailedHosts = computed(() => failedHosts.value.filter((host) => inspectionFailureReason(host.failure_code) !== SYSTEM_ERROR_MESSAGE))
 const analysis = ref<AnalysisResponse | null>(null)
 const analysisLoaded = ref(false)
 const analysisLoading = ref(false)
@@ -177,7 +180,8 @@ onUnmounted(() => {
         主机巡检：{{ hostProgressLabel(task) }}。
       </p>
       <div v-if="failedHosts.length" role="status" aria-label="主机巡检未完成原因">
-        <p v-for="host in failedHosts" :key="host.id" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete">
+        <p v-if="serviceFailure" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete">{{ SYSTEM_ERROR_MESSAGE }}</p>
+        <p v-for="host in businessFailedHosts" :key="host.id" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete">
           {{ host.host_name }}（{{ host.address }}）未完成巡检：{{ inspectionFailureReason(host.failure_code) }}。
         </p>
       </div>

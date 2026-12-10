@@ -22,6 +22,16 @@ export interface AnalysisProblemGroup {
   problems: AnalysisProblem[]
 }
 
+export function analysisHostAddress(host: Pick<AnalysisEvidence, 'address' | 'port'>): string {
+  if (host.port == null) return host.address
+  const address = host.address.includes(':') && !host.address.startsWith('[') ? `[${host.address}]` : host.address
+  return `${address}:${host.port}`
+}
+
+export function analysisHostLabel(host: Pick<AnalysisEvidence, 'host_name' | 'address' | 'port'>): string {
+  return `${host.host_name} (${analysisHostAddress(host)})`
+}
+
 export function groupAnalysisProblems(report: AnalysisReport): AnalysisProblemGroup[] {
   const groups = new Map<string, AnalysisProblemGroup>()
   function add(title: string, problem: AnalysisProblem): void {
@@ -39,7 +49,13 @@ export function groupAnalysisProblems(report: AnalysisReport): AnalysisProblemGr
   report.issues.forEach((issue, index) => {
     if (!issue.evidence_ids.some((id) => logIds.has(id))) return
     const items = report.evidence.filter((item) => issue.evidence_ids.includes(item.id))
-    const host = [...new Set(items.map((item) => `${item.host_name} (${item.address})`))].join('、')
+    const hosts = new Map<string, AnalysisEvidence>()
+    for (const item of items) {
+      // 旧证据缺少主机身份时各自保留，不凭显示名称或地址推定为同一主机。
+      const key = item.host_run_id == null ? `evidence:${item.id}` : `host:${item.host_run_id}`
+      hosts.set(key, item)
+    }
+    const host = [...hosts.values()].map(analysisHostLabel).join('、')
     add(issue.title, { id: `issue-${index}`, kind: 'issue', issue, host })
   })
   return [...groups.values()]
@@ -60,9 +76,12 @@ export function issueLogDetails(issue: AnalysisIssue, evidence: AnalysisEvidence
   const fragments = new Map<string, AnalysisEvidence[]>()
   for (const item of evidence) {
     if (item.kind !== 'log') continue
-    const legacySource = item.source.replace(/（片段 \d+\/\d+）$/, '')
-    const key = item.group_id ?? (legacySource !== item.source
-      ? JSON.stringify([item.host_name, item.address, legacySource]) : item.id)
+    let key = JSON.stringify([item.host_run_id, item.group_id ?? item.id])
+    if (item.host_run_id == null && item.group_id == null) {
+      // 仅恢复带明确分片标记的历史持久化格式，不据此推定新证据的主机身份。
+      const legacySource = item.source.replace(/（片段 \d+\/\d+）$/, '')
+      if (legacySource !== item.source) key = JSON.stringify(['legacy-fragment', item.host_name, item.address, legacySource])
+    }
     const parts = fragments.get(key)
     if (parts) parts.push(item)
     else fragments.set(key, [item])
@@ -72,7 +91,7 @@ export function issueLogDetails(issue: AnalysisIssue, evidence: AnalysisEvidence
     const content = parts.map((part) => part.content).join('')
     const source = item.source.replace(/（片段 \d+\/\d+）$/, '').replace(/ · 结果序号 \d+$/, '')
     const detail: LogDetail = {
-      id: item.id, message: content, host: `${item.host_name} (${item.address})`,
+      id: item.id, message: content, host: analysisHostLabel(item),
       path: source.startsWith('/') ? source : null,
       occurrences: item.original_lines?.length || null, firstTime: null, lastTime: null,
     }

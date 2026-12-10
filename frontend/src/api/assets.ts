@@ -24,4 +24,7 @@ export function listHostsPage(q: string, groupId: number | null, page: number, p
 export const getHost = (id: number) => get<Host>(`/hosts/${id}`)
 export const createHost = (body: HostInput) => request<Host>('/hosts', { method: 'POST', body })
 export const updateHost = (id: number, body: HostUpdateInput) => request<Host>(`/hosts/${id}`, { method: 'PUT', body })
-export const deleteHost = (id: number) => request<void>(`/hosts/${id}`, { method: 'DELETE' })
+export function deleteHost(id: number, version: number, createdAt: string) {
+  const params = new URLSearchParams({ version: String(version), created_at: createdAt })
+  return request<void>(`/hosts/${id}?${params}`, { method: 'DELETE' })
+}

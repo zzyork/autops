@@ -34,11 +34,13 @@ class HostBasicInfoAddress(BaseModel):
 
 class HostBasicInfoResponse(HostBasicInfoCollect):
     host_id: int = Field(gt=0)
+    access_snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
     name: BasicInfoName
     addresses: list[HostBasicInfoAddress] = Field(max_length=MAX_BASIC_INFO_ADDRESSES)
 
 
 class HostBasicInfoUpdate(HostBasicInfoCollect):
+    access_snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
     name: BasicInfoName
     lan_ip: str = Field(min_length=1, max_length=253)
 

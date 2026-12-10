@@ -250,7 +250,9 @@ def interrupted_execution(value: dict) -> dict:
         elif host["steps"] and all(step["status"] == "succeeded" for step in host["steps"]):
             host["status"], host["error_code"] = "succeeded", None
         elif host["status"] in ("queued", "running"):
-            host["status"], host["error_code"] = "skipped", "server_restarted"
+            # 已完成步骤的事实不能被整机“未执行”汇总覆盖。
+            host["status"] = "failed" if any(step["status"] != "skipped" for step in host["steps"]) else "skipped"
+            host["error_code"] = "server_restarted"
     if execution["hosts"] and all(host["status"] == "succeeded" for host in execution["hosts"]):
         execution["status"], execution["error_code"] = "succeeded", None
     else:

@@ -81,6 +81,7 @@ def build_input(task: InspectionTask | TaskDetail) -> AnalysisInput:
         for index, part in enumerate(parts):
             evidence.append(AnalysisEvidence(
                 id=f"E{len(evidence) + 1}", kind=kind, host_name=host.host_name, address=host.address,
+                host_run_id=host.id, port=host.port,
                 check_title=title, source=source,
                 content=part, severity=severity, incomplete=incomplete, limited=limited, group_id=group_id,
                 original_lines=original_lines if index == 0 and original_lines is not None else [],

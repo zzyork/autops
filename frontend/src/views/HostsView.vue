@@ -453,7 +453,7 @@ async function saveHost(testAfterSave = false) {
   formTestHost.value = null
   try {
     const saved = previous
-      ? await updateHost(previous.id, { ...body, version: previous.version })
+      ? await updateHost(previous.id, { ...body, version: previous.version, created_at: previous.created_at })
       : await createHost(body)
     fillHostForm(saved)
     if (testAfterSave) {
@@ -473,14 +473,14 @@ async function saveHost(testAfterSave = false) {
   }
 }
 
-async function removeHost(id: number, name: string) {
+async function removeHost(host: Host) {
   try {
-    await ElMessageBox.confirm(`确定删除主机“${name}”吗？此操作不可撤销。`, '删除主机', {
+    await ElMessageBox.confirm(`确定删除主机“${hostDisplayName(host)}”吗？此操作不可撤销。`, '删除主机', {
       confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning', confirmButtonClass: 'delete-confirm-button',
     })
   } catch { return }
   try {
-    await deleteHost(id)
+    await deleteHost(host.id, host.version, host.created_at)
     await Promise.all([refreshHosts(), refreshGroups()])
   } catch {
     showSystemError()
@@ -589,7 +589,7 @@ function dateLabel(value: string) {
                         </ElDropdownMenu>
                       </template>
                     </ElDropdown>
-                    <ElButton link type="danger" @click="removeHost(row.id, hostDisplayName(row as Host))">删除</ElButton>
+                    <ElButton link type="danger" @click="removeHost(row as Host)">删除</ElButton>
                   </div>
                 </template>
               </ElTableColumn>

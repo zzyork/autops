@@ -65,6 +65,7 @@ async function collect() {
   saveUnconfirmed.value = false
   const isCurrent = () => mounted && current === collectionSequence && props.modelValue
     && visible.value && props.host?.id === host.id && props.host?.version === host.version
+    && props.host?.created_at === host.created_at
   try {
     const result = await collectHostBasicInfo(host, { signal: requestController.signal, isCurrent })
     if (!isCurrent()) return
@@ -85,7 +86,7 @@ async function collect() {
   }
 }
 
-watch(() => [props.modelValue, props.host?.id, props.host?.version] as const, () => {
+watch(() => [props.modelValue, props.host?.id, props.host?.created_at, props.host?.version] as const, () => {
   invalidateCollection()
   writeSequence++
   attempted = false
@@ -132,6 +133,7 @@ async function save() {
   try {
     const updated = await saveHostBasicInfo(host.id, {
       version: result.version,
+      access_snapshot: result.access_snapshot,
       name: result.name,
       lan_ip: ip,
     })

@@ -114,6 +114,7 @@ class HostBasicInfoManager:
             raise HTTPException(504, "基础信息采集超时")
         with self.sessions() as session:
             current = resolve_plan(session, self.cipher, "host", host_id)
-            if current.snapshot != plan.snapshot or current.target != plan.target or current.jump != plan.jump:
+            if current.access_snapshot != plan.access_snapshot:
                 raise HTTPException(409, "主机、凭据或服务器信任已变更，请重新获取")
-        return HostBasicInfoResponse(host_id=host_id, version=version, name=name, addresses=candidates)
+        return HostBasicInfoResponse(host_id=host_id, version=version, access_snapshot=plan.access_snapshot,
+                                     name=name, addresses=candidates)

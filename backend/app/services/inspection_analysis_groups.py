@@ -97,9 +97,12 @@ def time_bounds(values: list[str | None]) -> tuple[str | None, str | None]:
 
 
 def diagnostic_records(evidence: list[AnalysisEvidence], cancel: threading.Event) -> list[DiagnosticRecord]:
-    fragments: dict[str, list[AnalysisEvidence]] = {}
+    fragments: dict[tuple[str, str], list[AnalysisEvidence]] = {}
     for item in evidence:
-        fragments.setdefault(item.group_id or item.id, []).append(item)
+        # 可空字段仅用于读取旧报告；新诊断必须使用巡检记录的真实身份。
+        if item.host_run_id is None:
+            raise ProviderError("日志证据结构无效")
+        fragments.setdefault((item.host_run_id, item.group_id or item.id), []).append(item)
     config = TemplateMinerConfig()
     config.drain_sim_th = 1.0
     config.parametrize_numeric_tokens = False
@@ -138,10 +141,10 @@ def diagnostic_records(evidence: list[AnalysisEvidence], cancel: threading.Event
         if metadata.message not in record.samples and len(record.samples) < MAX_SAMPLES:
             record.samples.append(metadata.message)
         observation = next((entry for entry in record.group.observations
-                            if (entry.host_name, entry.address, entry.source) ==
-                            (item.host_name, item.address, item.source)), None)
+                            if (entry.host_run_id, entry.source) == (item.host_run_id, item.source)), None)
         if observation is None:
             observation = DiagnosticObservation(host_name=item.host_name, address=item.address,
+                                                host_run_id=item.host_run_id, port=item.port,
                                                 source=item.source, occurrences=metadata.occurrences)
             record.group.observations.append(observation)
         else:
@@ -153,7 +156,7 @@ def diagnostic_records(evidence: list[AnalysisEvidence], cancel: threading.Event
         for index, observation in enumerate(record.group.observations):
             observation.first_time, observation.last_time = time_bounds(observation_times[(record.group.id, index)])
         record.group.occurrences = sum(item.occurrences for item in record.group.observations)
-        record.group.host_count = len({(item.host_name, item.address) for item in record.group.observations})
+        record.group.host_count = len({item.host_run_id for item in record.group.observations})
     ids = [item for record in grouped.values() for item in record.evidence_ids]
     if len(ids) != len(evidence) or len(set(ids)) != len(ids) or set(ids) != {item.id for item in evidence}:
         raise ProviderError("诊断组证据覆盖不完整")

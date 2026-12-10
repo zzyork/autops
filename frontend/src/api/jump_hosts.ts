@@ -17,4 +17,7 @@ export function listJumpHostsPage(q: string, page: number, pageSize: number) {
 export const getJumpHost = (id: number) => get<JumpHost>(`/jump-hosts/${id}`)
 export const createJumpHost = (body: JumpHostInput) => request<JumpHost>('/jump-hosts', { method: 'POST', body })
 export const updateJumpHost = (id: number, body: JumpHostUpdateInput) => request<JumpHost>(`/jump-hosts/${id}`, { method: 'PUT', body })
-export const deleteJumpHost = (id: number) => request<void>(`/jump-hosts/${id}`, { method: 'DELETE' })
+export function deleteJumpHost(id: number, version: number, createdAt: string) {
+  const params = new URLSearchParams({ version: String(version), created_at: createdAt })
+  return request<void>(`/jump-hosts/${id}?${params}`, { method: 'DELETE' })
+}

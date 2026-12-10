@@ -53,6 +53,7 @@ export interface SSHKeyUpdateInput {
   name: string
   remark: string
   version: number
+  created_at: string
   private_key?: string
   public_key?: string
 }
@@ -84,7 +85,7 @@ export interface JumpHostInput {
   password?: string
 }
 
-export type JumpHostUpdateInput = JumpHostInput & { version: number }
+export type JumpHostUpdateInput = JumpHostInput & { version: number; created_at: string }
 
 export interface Host {
   id: number
@@ -112,7 +113,7 @@ export type HostInput = Omit<Host, 'id' | 'name' | 'lan_ip' | 'has_password' | '
   password?: string
 }
 
-export type HostUpdateInput = HostInput & { version: number }
+export type HostUpdateInput = HostInput & { version: number; created_at: string }
 
 export type ConnectionTargetType = 'host' | 'jump_host'
 export type SSHConnectionStatus = 'untested' | 'running' | 'succeeded' | 'failed' | 'awaiting_trust' | 'interrupted'

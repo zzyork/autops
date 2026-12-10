@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListPagination } from '@/components/pagination'
+import { analysisHostLabel } from '@/components/inspectionAnalysisDisplay'
 import type { AnalysisEvidence } from '@/types/inspections'
 
 const props = defineProps<{ evidence: AnalysisEvidence[]; selectedIds: string[] | null }>()
@@ -31,7 +32,7 @@ watch(() => props.selectedIds, resetPage)
       <ElButton v-if="selectedIds" size="small" @click="emit('clear')">查看全部证据</ElButton>
     </div>
     <div v-for="entry in pageItems" :key="entry.key" class="analysis-evidence-item">
-      <strong>{{ entry.item.id }} · {{ entry.item.host_name }} ({{ entry.item.address }})</strong>
+      <strong>{{ entry.item.id }} · {{ analysisHostLabel(entry.item) }}</strong>
       <p class="ui-text-muted">{{ entry.item.source }}<template v-if="entry.item.source_table_index != null"> · 来源表 {{ entry.item.source_table_index }}</template><template v-if="entry.row != null"> · 结果行 {{ entry.row }}</template></p>
       <p>{{ entry.line }}</p>
     </div>

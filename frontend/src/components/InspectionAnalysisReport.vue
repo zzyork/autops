@@ -6,7 +6,7 @@ import { showSystemError } from '@/components/feedback'
 import { isActiveRun, runLabel } from '@/components/inspectionDisplay'
 import { timeLabel } from '@/components/timeDisplay'
 import InspectionAnalysisGroup from '@/components/InspectionAnalysisGroup.vue'
-import { analysisSeverityLabel as severityLabel, analysisState, analysisStatusLabel as statusLabel, groupAnalysisProblems, issueDiagnosticGroups } from '@/components/inspectionAnalysisDisplay'
+import { analysisHostLabel, analysisSeverityLabel as severityLabel, analysisState, analysisStatusLabel as statusLabel, groupAnalysisProblems, issueDiagnosticGroups } from '@/components/inspectionAnalysisDisplay'
 import type { AnalysisEvidence, AnalysisIssue, AnalysisResponse, RunStatus } from '@/types/inspections'
 
 const props = defineProps<{ taskId: string; taskStatus: RunStatus }>()
@@ -115,7 +115,7 @@ function exportText() {
     ...issueDiagnosticGroups(issue).flatMap((group) => [
       `诊断组：${group.id}；${group.host_count} 台主机；${group.occurrences} 次来源观察`,
       `报错模板：${group.template}`,
-      ...group.observations.map((item) => `${item.host_name} (${item.address}) · ${item.source} · ${item.occurrences} 次 · ${item.first_time ?? '时间未知'} 至 ${item.last_time ?? '时间未知'}`),
+      ...group.observations.map((item) => `${analysisHostLabel(item)} · ${item.source} · ${item.occurrences} 次 · ${item.first_time ?? '时间未知'} 至 ${item.last_time ?? '时间未知'}`),
     ]),
     `报错原因：${issue.analysis}`,
     `处理手段建议：${issue.recommendation}`,
@@ -132,13 +132,13 @@ function exportText() {
       ...group.problems.flatMap((problem) => {
         if (problem.kind === 'issue') return issueLines(problem.issue, problem.host)
         const item = problem.finding
-        return [`[${severityLabel(item.severity)}] ${item.host_name} (${item.address}) · ${item.check_title}：${item.content}`]
+        return [`[${severityLabel(item.severity)}] ${analysisHostLabel(item)} · ${item.check_title}：${item.content}`]
       }),
     ]),
     ...(analyzedLogEvidence.value.length ? [
       '', '日志证据',
       ...analyzedLogEvidence.value.flatMap((item) => [
-        `[${item.id}] ${severityLabel(item.severity)} / ${kindLabel(item.kind)} / ${item.host_name} (${item.address})`,
+        `[${item.id}] ${severityLabel(item.severity)} / ${kindLabel(item.kind)} / ${analysisHostLabel(item)}`,
         `${item.check_title} / ${item.source}${item.source_table_index != null ? ` / 来源表 ${item.source_table_index}` : ''}`, item.content,
         ...(item.original_lines ?? []).map((line, index) => item.original_indices?.[index] != null ? `结果行 ${item.original_indices[index]}：${line}` : line), '',
       ]),

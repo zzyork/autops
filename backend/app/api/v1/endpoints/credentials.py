@@ -9,7 +9,7 @@ from ....schemas.jump_hosts import JumpHostInput
 def apply_connection(data: HostInput | JumpHostInput, record: Host | JumpHost, request: Request, password_message: str, session: Session) -> None:
     if data.ssh_key_id is not None and session.get(SSHKey, data.ssh_key_id) is None:
         raise HTTPException(404, "SSH 密钥不存在")
-    values = data.model_dump(exclude={"password", "version"})
+    values = data.model_dump(exclude={"password", "version", "created_at"})
     if data.auth_type == "password":
         if data.password is not None:
             record.password_encrypted = request.app.state.cipher.encrypt(data.password.get_secret_value().encode()).decode()

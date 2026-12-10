@@ -196,8 +196,15 @@ async function save() {
   saving.value = true
   dialogError.value = ''
   try {
-    if (previous) await updateJumpHost(previous.id, { ...body, version: previous.version })
-    else await createJumpHost(body)
+    const saved = previous
+      ? await updateJumpHost(previous.id, { ...body, version: previous.version, created_at: previous.created_at })
+      : await createJumpHost(body)
+    editing.value = saved
+    authChanged.value = false
+    form.value = {
+      name: saved.name, address: saved.address, username: saved.username, port: saved.port,
+      auth_type: saved.auth_type, ssh_key_id: saved.ssh_key_id, password: '', remark: saved.remark,
+    }
     dialog.value = false
     void refresh()
   } catch {
@@ -216,7 +223,7 @@ async function remove(item: JumpHost) {
   } catch { return }
   localError.value = ''
   try {
-    await deleteJumpHost(item.id)
+    await deleteJumpHost(item.id, item.version, item.created_at)
     await refresh()
   } catch {
     showSystemError()

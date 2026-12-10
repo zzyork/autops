@@ -41,6 +41,13 @@ class InspectionManager:
     def start(self, session: Session, data: InspectionInput, config: InspectionConfig,
               before_commit: Callable[[InspectionTask], None] | None = None,
               cancel: threading.Event | None = None) -> InspectionTask:
+        connection = session.connection()
+        # SELECT 可只开启 Session 逻辑事务；AI 入口则已持有 BEGIN IMMEDIATE 写事务。
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            # 复用真实事务；无行更新确保其持写锁，也不误把显式读事务当作写事务。
+            connection.exec_driver_sql("UPDATE inspection_tasks SET id = id WHERE 0")
         snapshots = []
         for selected in data.hosts:
             asset = get_asset(session, "host", selected.id)
@@ -49,12 +56,15 @@ class InspectionManager:
             if asset.version != selected.version:
                 raise HTTPException(409, "主机已变更，请刷新后重试")
             plan = resolve_plan(session, self.cipher, "host", selected.id)
-            snapshots.append({"host_id": asset.id, "host_name": asset.name or asset.address, "address": plan.target.address,
+            snapshots.append({"host_id": asset.id, "asset_created_at": asset.created_at,
+                              "host_name": asset.name or asset.address, "address": plan.target.address,
                               "port": asset.port, "username": asset.username,
                               "group_name": repository.get_group_name(session, asset.group_id),
                               "asset_snapshot": plan.snapshot})
         host_ids = {item.id for item in data.hosts}
         notify_completed = False
+        unsubmitted_run_ids = []
+        unsubmitted_host_ids: set[int] = set()
         with self.lock:
             if self.stopping.is_set() or self.persistence_failed.is_set() or len(self.active) + len(host_ids) > MAX_PENDING_HOSTS:
                 raise HTTPException(503, "巡检队列不可用")
@@ -72,30 +82,31 @@ class InspectionManager:
                     logger.error("Inspection task %s dispatch failed: %s", task.id, type(exc).__name__)
                     unsubmitted = task.hosts[index:]
                     task_id = task.id
-                    run_ids = [item.id for item in unsubmitted]
-                    self.active.difference_update(item.host_id for item in unsubmitted)
+                    unsubmitted_run_ids = [item.id for item in unsubmitted]
+                    unsubmitted_host_ids = {item.host_id for item in unsubmitted}
                     remaining = self.tasks[task_id][1] - len(unsubmitted)
                     self.tasks[task_id] = (cancel, remaining)
                     session.rollback()
-                    with self.sessions() as update_session:
-                        try:
-                            repository.interrupt_unsubmitted(update_session, task_id, run_ids)
-                        except Exception:
-                            self.persistence_failed.set()
-                            self.tasks[task_id] = (cancel, remaining - 1)
-                            if remaining == 1:
-                                self.tasks.pop(task_id, None)
-                            raise
-                    session.expire_all()
-                    recovered = repository.get_task(session, task_id)
-                    notify_completed = recovered.status in repository.TERMINAL
-                    task = recovered
                     break
         try:
+            # 创建提交已释放写锁；调度失败的落库不能在 manager lock 内重新等待写锁。
+            if unsubmitted_run_ids:
+                with self.sessions() as update_session:
+                    try:
+                        repository.interrupt_unsubmitted(update_session, task.id, unsubmitted_run_ids)
+                    except Exception:
+                        self.persistence_failed.set()
+                        raise
+                session.expire_all()
+                task = repository.get_task(session, task.id)
+                notify_completed = task.status in repository.TERMINAL
             if notify_completed and self.on_completed is not None and not cancel.is_set():
                 self.on_completed(task.id, cancel)
             return task
         finally:
+            if unsubmitted_host_ids:
+                with self.lock:
+                    self.active.difference_update(unsubmitted_host_ids)
             self._release_task(task.id)
 
     def _release_task(self, task_id: str, host_id: int | None = None) -> None:

@@ -29,6 +29,7 @@ from .ai_feature_models import load_feature_models
 from .ai_operations import AIOperationManager
 from .ai_provider import MAX_TOTAL_SECONDS, ProviderError, Reply, request as model_request
 from .inspection_checks import CHECK_TITLES
+from .ssh_assets import asset_snapshot
 
 
 TOOLS = [
@@ -210,6 +211,13 @@ class ChatManager:
         with self.guard:
             self.busy.pop(session_id, None)
 
+    def release_reservation(self, session_id: str, operation_id: str) -> None:
+        with self.guard:
+            current = self.busy.get(session_id)
+            if current is not None and current.operation_id == operation_id and not current.started:
+                current.cancel.set()
+                self.busy.pop(session_id)
+
     def cancel(self, session_id: str) -> None:
         with self.guard:
             current = self.busy.get(session_id)
@@ -264,6 +272,8 @@ class ChatManager:
             if name == "query_assets":
                 if set(args) - {"group", "host"} or any(not isinstance(value, str) or len(value) > 100 for value in args.values()):
                     return {"error": "查询参数无效"}
+                # 展示字段与执行资格须来自同一读取快照，不能把旧名称绑定到同号新资产。
+                session.execute(text("BEGIN"))
                 groups = list(session.scalars(select(HostGroup).order_by(HostGroup.id)))
                 term = args.get("group", "").strip().lower()
                 exact = [group for group in groups if group.name.casefold() == term] if term else []
@@ -294,12 +304,13 @@ class ChatManager:
                                   "group": next(group.name for group in groups if group.id == group_id)})
                 if len(hosts) > 100:
                     return {"error": "查询范围过大，请缩小范围"}
-                ledger.update({item["id"]: item for item in hosts})
+                ledger.update({item["id"]: {**item, "asset_snapshot": asset_snapshot(session, "host", item["id"])}
+                               for item in hosts})
                 return {"hosts": hosts}
             if name in ("prepare_operation", "execute_readonly"):
                 try:
                     data = OperationInput.model_validate(args)
-                    hosts = [{key: ledger[id][key] for key in ("id", "name", "address", "version")}
+                    hosts = [{key: ledger[id][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
                              for id in data.host_ids]
                 except (KeyError, ValidationError):
                     return {"error": "命令参数无效或主机未在本轮查询"}
@@ -357,7 +368,7 @@ class ChatManager:
                                           for id in args["host_ids"]], checks=args["checks"])
                 except (KeyError, ValueError, TypeError, ValidationError):
                     return {"error": "计划参数无效或主机未在本轮查询"}
-                hosts = [{key: ledger[item.id][key] for key in ("id", "name", "address", "version")}
+                hosts = [{key: ledger[item.id][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
                          for item in data.hosts]
                 proposal = {"id": str(uuid4()), "kind": "inspection", "name": data.name, "hosts": hosts,
                             "checks": data.checks, "status": "pending", "task_id": None,

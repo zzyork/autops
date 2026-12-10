@@ -146,6 +146,7 @@ class HostSnapshot(BaseModel):
     version: int
     name: str
     address: str
+    asset_snapshot: str | None = Field(default=None, exclude=True)
 
 
 class OperationCommand(Input):

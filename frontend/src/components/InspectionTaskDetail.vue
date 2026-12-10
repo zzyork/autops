@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElCollapse, ElCollapseItem, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { getInspectionReportArchive } from '@/api/inspections'
+import { SYSTEM_ERROR_MESSAGE } from '@/api/http'
 import { showSystemError } from '@/components/feedback'
 import { ensureSSHIdentities, wasSSHOperationStarted } from '@/api/sshIdentity'
 import InspectionTaskHeader from '@/components/InspectionTaskHeader.vue'
@@ -21,6 +22,11 @@ const props = defineProps<{ task: TaskDetail }>()
 const hostId = ref<string | null>(null)
 const exporting = ref(false)
 const selectedHost = computed(() => props.task.hosts.find((host) => host.id === hostId.value) ?? null)
+const serviceFailure = computed(() => {
+  const host = selectedHost.value
+  return [host?.failure_code, ...(host?.checks.map((check) => check.error_code) ?? [])]
+    .some((code) => !!code && inspectionFailureReason(code) === SYSTEM_ERROR_MESSAGE)
+})
 const expandedChecks = ref<string[]>([])
 const hostSummary = computed(() => summarizeChecks(selectedHost.value?.checks ?? []))
 const visibleChecks = computed(() => {
@@ -30,7 +36,8 @@ const visibleChecks = computed(() => {
     const executionState = checkState(check.status)
     let statusMessage = CHECK_STATUS_MESSAGES[check.status]
     if (executionState === 'incomplete') {
-      statusMessage += `；原因：${inspectionFailureReason(check.error_code ?? host?.failure_code ?? null)}。`
+      const reason = inspectionFailureReason(check.error_code ?? host?.failure_code ?? null)
+      if (reason !== SYSTEM_ERROR_MESSAGE) statusMessage += `；原因：${reason}。`
     }
     if (check.status !== 'completed' && check.payload.findings.length) {
       statusMessage += ' 仅展示已返回的风险线索。'
@@ -153,10 +160,10 @@ async function exportReport() {
           <ElButton :loading="checkingIdentity" @click="checkIdentity">重新检查服务器身份</ElButton>
         </template>
         <p
-          v-else-if="selectedHost.failure_code && !selectedHost.checks.length"
+          v-else-if="serviceFailure || selectedHost.failure_code && !selectedHost.checks.length"
           class="ui-execution-status ui-execution-notice"
           :data-execution-state="runState(selectedHost.status)"
-        >该主机未完成巡检，无法判定风险。原因：{{ inspectionFailureReason(selectedHost.failure_code) }}。</p>
+        ><template v-if="serviceFailure">{{ SYSTEM_ERROR_MESSAGE }}</template><template v-else>该主机未完成巡检，无法判定风险。原因：{{ inspectionFailureReason(selectedHost.failure_code) }}。</template></p>
         <p v-else-if="!selectedHost.checks.length" class="ui-execution-status ui-execution-notice" data-execution-state="not-started">
           检查项尚未开始。
         </p>

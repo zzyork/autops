@@ -29,6 +29,7 @@ from ....services.ai_feature_models import (config_guard, feature_connection, lo
 from ....schemas.inspections import InspectionInput
 from ....services.inspection_rules import load_rules
 from ....services.ai_provider import MAX_TOTAL_SECONDS, ProviderError
+from ....services.ssh_assets import asset_snapshot
 
 router = APIRouter(prefix="/ai", tags=["AI 运维"])
 logger = logging.getLogger(__name__)
@@ -46,6 +47,19 @@ def require_session(session: Database, session_id: UUID) -> AISession:
     if conversation is None:
         raise HTTPException(404, "会话不存在")
     return conversation
+
+
+def ensure_session_work_idle(session_id: str, request: Request, session: Database) -> None:
+    task_ids = repository.linked_task_ids(session, session_id)
+    # 报告提交持管理器锁后写数据库；检查活动前释放读取事务，禁止反向等待。
+    session.rollback()
+    request.app.state.ai_operations.ensure_idle(session_id)
+    request.app.state.inspections.ensure_available()
+    request.app.state.inspection_analysis.ensure_available()
+    inspection_running, _ = request.app.state.inspections.activity(task_ids)
+    report_running, _ = request.app.state.inspection_analysis.activity(task_ids)
+    if inspection_running or report_running:
+        raise HTTPException(409, "会话关联的巡检或分析仍在运行")
 
 
 @router.get("/connections", response_model=list[ConnectionResponse] | PageResponse[ConnectionResponse])
@@ -152,6 +166,7 @@ def branch_session(session_id: UUID, message_id: Annotated[int, Path(gt=0, le=2*
     cancelled = ai.acquire(str(session_id))
     try:
         session.rollback()
+        ensure_session_work_idle(str(session_id), request, session)
         session.execute(text("BEGIN IMMEDIATE"))
         source = require_session(session, session_id)
         target = session.get(AIMessage, message_id)
@@ -219,6 +234,13 @@ def register_operation(session_id: UUID, request: Request, session: Database) ->
     return OperationRegistration(operation_id=request.app.state.ai.reserve(str(session_id)))
 
 
+@router.delete("/sessions/{session_id}/operations/{operation_id}", status_code=204)
+def release_operation(session_id: UUID, operation_id: UUID, request: Request, session: Database) -> Response:
+    require_session(session, session_id)
+    request.app.state.ai.release_reservation(str(session_id), operation_id.hex)
+    return Response(status_code=204)
+
+
 @router.delete("/sessions/{session_id}", status_code=204)
 def delete_session(session_id: UUID, request: Request, session: Database) -> Response:
     ai = request.app.state.ai
@@ -242,7 +264,7 @@ def send_message(session_id: UUID, data: MessageInput, request: Request, session
     ai = request.app.state.ai
     cancelled = ai.acquire(str(session_id), data.operation_id.hex if data.operation_id is not None else None)
     try:
-        request.app.state.ai_operations.ensure_idle(str(session_id))
+        ensure_session_work_idle(str(session_id), request, session)
         conversation = require_session(session, session_id)
         record = require_connection(session, conversation.connection_id)
         if conversation.connection_version != record.config_version:
@@ -262,13 +284,7 @@ def regenerate_message(session_id: UUID, message_id: Annotated[int, Path(gt=0, l
     try:
         session.rollback()
         ai.regeneration_source(session, str(session_id), message_id, data.expected_updated_at)
-        task_ids = repository.linked_task_ids(session, str(session_id))
-        session.rollback()
-        inspection_running, _ = request.app.state.inspections.activity(task_ids)
-        report_running, _ = request.app.state.inspection_analysis.activity(task_ids)
-        request.app.state.ai_operations.ensure_idle(str(session_id))
-        if inspection_running or report_running:
-            raise HTTPException(409, "会话关联的巡检或分析仍在运行")
+        ensure_session_work_idle(str(session_id), request, session)
         if cancelled.is_set():
             raise HTTPException(409, "请求已取消")
         return stream_chat(session_id, request, cancelled, partial(
@@ -358,6 +374,11 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
     cancelled = ai.acquire(str(session_id), data.operation_id.hex if data.operation_id is not None else None)
     try:
         session.rollback()
+        if data.approve:
+            proposal = session.get(AIProposal, str(proposal_id))
+            if proposal is not None and proposal.session_id == str(session_id) and proposal.status == "pending":
+                ensure_session_work_idle(str(session_id), request, session)
+        session.rollback()
         session.execute(text("BEGIN IMMEDIATE"))
         conversation = require_session(session, session_id)
         proposal = session.get(AIProposal, str(proposal_id))
@@ -378,7 +399,6 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
             raise HTTPException(409, "模型连接已修改，请新建会话")
         if record.chat_status != "passed" or record.tool_status != "passed":
             raise HTTPException(409, "模型测试未通过，不能执行 AI 运维计划")
-        request.app.state.ai_operations.ensure_idle(str(session_id))
         if proposal.kind == "operation":
             request.app.state.ai_operations.start(session, proposal, cancelled)
             if cancelled.is_set():
@@ -386,6 +406,9 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
                 raise HTTPException(409, "请求已取消，已提交命令的结果请在会话中核对")
             session.expire_all()
             return conversation
+        for host in proposal.hosts:
+            if not host.get("asset_snapshot") or asset_snapshot(session, "host", host["id"]) != host["asset_snapshot"]:
+                raise HTTPException(409, "主机已变更，请重新准备运维计划")
         selected = InspectionInput(name=proposal.name,
                                    hosts=[{"id": item["id"], "version": item["version"]} for item in proposal.hosts],
                                    checks=proposal.checks)

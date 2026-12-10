@@ -14,6 +14,8 @@ class AnalysisEvidence(BaseModel):
     kind: Literal["host", "check", "finding", "log"]
     host_name: str
     address: str
+    host_run_id: str | None = None
+    port: int | None = None
     check_title: str
     source: str
     content: str
@@ -29,6 +31,8 @@ class AnalysisEvidence(BaseModel):
 class DiagnosticObservation(BaseModel):
     host_name: str
     address: str
+    host_run_id: str | None = None
+    port: int | None = None
     source: str
     occurrences: int = Field(ge=1)
     first_time: str | None = None

@@ -21,6 +21,7 @@ function validateCollection(value: unknown, host: Host): HostBasicInfo {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError()
   const result = value as Record<string, unknown>
   if (result.host_id !== host.id || result.version !== host.version
+    || typeof result.access_snapshot !== 'string' || !/^[0-9a-f]{64}$/.test(result.access_snapshot)
     || typeof result.name !== 'string' || !result.name.trim() || result.name.length > 100
     || !Array.isArray(result.addresses) || result.addresses.length > MAX_ADDRESSES
     || !result.addresses.every(isAddress)) {
@@ -29,6 +30,7 @@ function validateCollection(value: unknown, host: Host): HostBasicInfo {
   return {
     host_id: host.id,
     version: host.version,
+    access_snapshot: result.access_snapshot,
     name: result.name,
     addresses: result.addresses,
   }
