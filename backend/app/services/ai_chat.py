@@ -236,11 +236,12 @@ class ChatManager:
     def provider(self, record: AIConnection, messages: list[dict], tools: list[dict],
                  on_token: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
                  deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS, *,
-                 allow_tool_calls: bool = True) -> Reply:
+                 allow_tool_calls: bool = True,
+                 on_reasoning: Callable[[str], None] | None = None) -> Reply:
         key = self.cipher.decrypt(record.api_key_encrypted.encode()).decode() if record.api_key_encrypted else None
         return model_request(self.client, record.protocol, record.base_url, record.model, key, messages, tools,
-                             on_token=on_token, cancel=cancel, deadline=deadline, max_tokens=max_tokens,
-                             allow_tool_calls=allow_tool_calls)
+                              on_token=on_token, cancel=cancel, deadline=deadline, max_tokens=max_tokens,
+                              allow_tool_calls=allow_tool_calls, on_reasoning=on_reasoning)
 
     def test(self, record: AIConnection) -> tuple[str, str]:
         chat = tool = "failed"
@@ -267,11 +268,17 @@ class ChatManager:
     def execute_tool(self, session_id: str, name: str, args: dict, ledger: dict[int, dict],
                      pending: list[dict], *, readable_task_ids: set[str] | None = None,
                      cancel: threading.Event | None = None, deadline: float | None = None,
-                     readonly_message_id: int | None = None) -> dict:
+                     readonly_message_id: int | None = None,
+                     on_progress: Callable[[str], None] | None = None) -> dict:
+        def report_progress(stage: str) -> None:
+            if on_progress is not None:
+                on_progress(stage)
+
         with self.sessions() as session:
             if name == "query_assets":
                 if set(args) - {"group", "host"} or any(not isinstance(value, str) or len(value) > 100 for value in args.values()):
                     return {"error": "查询参数无效"}
+                report_progress("query_assets")
                 # 展示字段与执行资格须来自同一读取快照，不能把旧名称绑定到同号新资产。
                 session.execute(text("BEGIN"))
                 groups = list(session.scalars(select(HostGroup).order_by(HostGroup.id)))
@@ -321,6 +328,7 @@ class ChatManager:
                 if "modify" not in kinds:
                     if readonly_message_id is None:
                         return {"error": "查看执行记录未建立，未执行"}
+                    report_progress("execute_readonly")
                     # 路径由命令性质决定；模型误选计划工具也不能让纯查看进入确认流程。
                     entry = AIToolHistory(session_id=session_id, message_id=readonly_message_id, call_id=uuid4().hex,
                                           name="readonly_execution", arguments=args,
@@ -353,6 +361,7 @@ class ChatManager:
                     return readonly_summary(result, readonly_record_id)
                 if name == "execute_readonly":
                     return {"error": "修改命令须先形成计划并由用户独立确认，未执行"}
+                report_progress("prepare_operation")
                 proposal = {"id": str(uuid4()), "kind": "operation", "name": data.name, "hosts": hosts,
                             "checks": [], "commands": [command.model_dump() for command in data.commands],
                             "status": "pending", "task_id": None, "execution": None}
@@ -368,6 +377,7 @@ class ChatManager:
                                           for id in args["host_ids"]], checks=args["checks"])
                 except (KeyError, ValueError, TypeError, ValidationError):
                     return {"error": "计划参数无效或主机未在本轮查询"}
+                report_progress("prepare_inspection")
                 hosts = [{key: ledger[item.id][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
                          for item in data.hosts]
                 proposal = {"id": str(uuid4()), "kind": "inspection", "name": data.name, "hosts": hosts,
@@ -380,6 +390,7 @@ class ChatManager:
                 if (set(args) - {"record_id", "offset"} or type(args.get("record_id")) is not int
                         or args["record_id"] < 1 or type(offset) is not int or offset < 0):
                     return {"error": "读取参数无效"}
+                report_progress("read_readonly")
                 entry = session.get(AIToolHistory, args["record_id"])
                 if entry is None or entry.session_id != session_id or entry.name != "readonly_execution":
                     return {"error": "查看记录不属于本会话"}
@@ -389,6 +400,7 @@ class ChatManager:
                 if (set(args) - {"proposal_id", "offset"} or not isinstance(args.get("proposal_id"), str)
                         or type(offset) is not int or offset < 0):
                     return {"error": "计划参数无效"}
+                report_progress("read_operation")
                 proposal = session.get(AIProposal, args["proposal_id"])
                 if (proposal is None or proposal.session_id != session_id or proposal.kind != "operation"
                         or proposal.status != "confirmed"):
@@ -408,9 +420,10 @@ class ChatManager:
                         or ("check_id" in args and (not isinstance(args["check_id"], str) or args["check_id"] not in CHECK_TITLES))
                         or (source == "ai" and ("host_id" in args or "check_id" in args))
                         or ("version" in args and (not isinstance(version, str) or len(version) != 64
-                                                  or any(c not in "0123456789abcdef" for c in version)))
+                                                   or any(c not in "0123456789abcdef" for c in version)))
                         or (offset > 0 and version is None)):
                     return {"error": "任务参数无效；续页必须提供version，AI报告不支持原始结果筛选"}
+                report_progress("read_inspection")
                 associated = session.scalar(select(AIProposal.id).where(AIProposal.session_id == session_id,
                     AIProposal.task_id == args["task_id"], AIProposal.kind == "inspection", AIProposal.status == "confirmed"))
                 if associated is None:
@@ -505,18 +518,25 @@ class ChatManager:
         return conversation, target, record
 
     def send(self, session_id: str, content: str, on_token: Callable[[str], None] | None = None,
-             cancel: threading.Event | None = None, deadline: float | None = None) -> Detail:
-        return self._send(session_id, content, on_token, cancel, deadline)
+             cancel: threading.Event | None = None, deadline: float | None = None, *,
+             on_reasoning: Callable[[str], None] | None = None,
+             on_progress: Callable[[str], None] | None = None) -> Detail:
+        return self._send(session_id, content, on_token, cancel, deadline,
+                          on_reasoning=on_reasoning, on_progress=on_progress)
 
     def regenerate(self, session_id: str, message_id: int, content: str, expected_updated_at: datetime,
                    on_token: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
-                   deadline: float | None = None) -> Detail:
+                   deadline: float | None = None, *, on_reasoning: Callable[[str], None] | None = None,
+                   on_progress: Callable[[str], None] | None = None) -> Detail:
         return self._send(session_id, content, on_token, cancel, deadline,
-                          regeneration=(message_id, expected_updated_at))
+                          regeneration=(message_id, expected_updated_at),
+                          on_reasoning=on_reasoning, on_progress=on_progress)
 
     def _send(self, session_id: str, content: str, on_token: Callable[[str], None] | None,
               cancel: threading.Event | None, deadline: float | None,
-              *, regeneration: tuple[int, datetime] | None = None) -> Detail:
+              *, regeneration: tuple[int, datetime] | None = None,
+              on_reasoning: Callable[[str], None] | None = None,
+              on_progress: Callable[[str], None] | None = None) -> Detail:
         deadline = deadline if deadline is not None else time.monotonic() + MAX_TOTAL_SECONDS
         max_tokens = load_feature_models(self.data_dir).chat_max_tokens
         with self.sessions() as session:
@@ -595,6 +615,18 @@ class ChatManager:
             session.expunge(record)
         state: GraphState = {"messages": messages, "ledger": ledger, "calls": [], "pending": [],
                              "reply": None, "rounds": 0, "display": ""}
+        last_progress: str | None = None
+
+        def report_progress(stage: str) -> None:
+            nonlocal last_progress
+            if on_progress is not None and stage != last_progress:
+                last_progress = stage
+                on_progress(stage)
+
+        def report_token(fragment: str) -> None:
+            report_progress("answer")
+            if on_token is not None:
+                on_token(fragment)
 
         def model(state: GraphState) -> GraphState:
             if state["rounds"] >= MAX_ROUNDS:
@@ -608,10 +640,11 @@ class ChatManager:
                 state["messages"][0]["content"] += (
                     "\n本次请求已进入最终答复阶段，不得再调用工具。仅依据已经取得并读取的证据回答当前问题；"
                     "尚未读取、尚未执行或无法确认的范围须如实说明，不能声称已完成全部调查或操作。")
+            report_progress("answer" if tool_enabled and not allow_tool_calls else "model")
             reply = self.provider(record, state["messages"], TOOLS if tool_enabled else [],
-                                  on_token=None if tool_enabled else on_token,
+                                  on_token=None if tool_enabled or on_token is None else report_token,
                                   cancel=cancel, deadline=deadline, max_tokens=max_tokens,
-                                  allow_tool_calls=allow_tool_calls)
+                                  allow_tool_calls=allow_tool_calls, on_reasoning=on_reasoning)
             if reply.calls and not allow_tool_calls:
                 raise ProviderError("未授权工具调用")
             state["reply"] = reply
@@ -619,15 +652,16 @@ class ChatManager:
             if not reply.calls:
                 state["display"] = reply.text
                 if tool_enabled and on_token is not None:
+                    report_progress("answer")
                     on_token(reply.text)
             state["rounds"] += 1
             return state
 
         def tools(state: GraphState) -> GraphState:
             reply = state["reply"]
-            state["messages"].append({"role": "assistant", "content": reply.text, "tool_calls": [
-                {"id": call["id"], "type": "function", "function": {"name": call["name"],
-                 "arguments": json.dumps(call["arguments"])} } for call in reply.calls]})
+            if reply.continuation is None:
+                raise ProviderError("模型响应格式无效")
+            state["messages"].append(reply.continuation)
             for index, call in enumerate(reply.calls):
                 if cancel and cancel.is_set():
                     raise ProviderError("请求已取消")
@@ -641,7 +675,7 @@ class ChatManager:
                     raise ProviderError("请求已取消")
                 result = self.execute_tool(session_id, call["name"], call["arguments"], state["ledger"], state["pending"],
                                            readable_task_ids=readable_task_ids, cancel=cancel, deadline=deadline,
-                                           readonly_message_id=user_id)
+                                           readonly_message_id=user_id, on_progress=report_progress)
                 state["calls"].append({"call_id": call["id"], "name": call["name"],
                                         "arguments": call["arguments"], "result": result,
                                         "round_index": state["rounds"] - 1, "call_index": index,

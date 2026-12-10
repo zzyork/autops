@@ -196,6 +196,7 @@
 | `frontend/src/types/testStatus.ts` | 共用测试展示状态类型。 |
 | `frontend/src/types/executionStatus.ts` | 五类执行状态的前端展示键类型。 |
 | `frontend/src/components/ChatMessageItem.vue` | 对话消息、结果状态、原位编辑区域及复制、编辑、重试和分支操作入口。 |
+| `frontend/src/components/ChatReasoningPanel.vue` | 对话回复期间的实际处理阶段与模型公开思考文本的独立展示、展开及收起。 |
 | `frontend/src/components/ChatMessageActionButton.vue` | 消息图标按钮、Tooltip 名称、禁用状态与键盘焦点。 |
 | `frontend/src/components/ChatMessageEditor.vue` | 已发送用户消息的原位编辑、校验与当前会话重新生成表单。 |
 | `frontend/src/components/ChatMarkdownContent.vue` | AI 回复的安全 Markdown 渲染与表格展示。 |

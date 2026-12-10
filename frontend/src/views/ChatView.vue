@@ -15,7 +15,7 @@ import { createMessageBranch, createSession, decideProposal, deleteSession, getF
 import { RequestCancelledError, SSHConnectionFailedError } from '@/api/http'
 import { showRequestError } from '@/components/feedback'
 import { timeLabel } from '@/components/timeDisplay'
-import type { ChatMessage, ChatSession, FeatureModelsConfig, ModelConnection, SessionActivity, SessionSummary } from '@/types/ai'
+import type { ChatMessage, ChatProgressStage, ChatSession, FeatureModelsConfig, ModelConnection, SessionActivity, SessionSummary } from '@/types/ai'
 import '@/styles/ai.css'
 
 const connections = ref<ModelConnection[]>([])
@@ -33,6 +33,9 @@ const input = ref('')
 const inputError = ref('')
 const inputInvalid = ref(false)
 const streamingText = ref('')
+const streamingReasoning = ref('')
+const streamProgressStage = ref<ChatProgressStage | null>(null)
+const transientReasoningByMessage = ref(new Map<string, string>())
 const sendingContent = ref('')
 const operation = ref<'create' | 'branch' | 'send' | 'decision' | 'delete' | null>(null)
 const editingMessage = ref<ChatMessage | null>(null)
@@ -134,6 +137,18 @@ let messageResultSequence = 0
 let conversationResizeObserver: ResizeObserver | undefined
 let conversationScrollTop = 0
 let restoreConversationScroll = false
+const progressLabels: Record<ChatProgressStage, string> = {
+  model: '模型正在生成内容…',
+  answer: '正在生成最终答复…',
+  query_assets: '正在查询资产…',
+  prepare_inspection: '正在准备巡检计划…',
+  execute_readonly: '正在执行只读检查…',
+  prepare_operation: '正在准备运维计划…',
+  read_inspection: '正在读取巡检结果…',
+  read_readonly: '正在读取只读检查结果…',
+  read_operation: '正在读取运维执行结果…',
+}
+const streamProgressText = computed(() => streamProgressStage.value ? progressLabels[streamProgressStage.value] : undefined)
 
 function updateConversationScroll(): void {
   const element = conversation.value
@@ -325,6 +340,9 @@ watch([selectedId, visible, pageVisible], ([id, isVisible, isPageVisible], [prev
   activityController?.abort()
   activityLoading.value = false
   if (id !== previousId) {
+    transientReasoningByMessage.value.clear()
+    streamingReasoning.value = ''
+    streamProgressStage.value = null
     restoreConversationScroll = false
     scrolledAway.value = false
     decisionError.value = null
@@ -370,6 +388,7 @@ async function loadDetail(id: string, notify = true): Promise<boolean> {
   try {
     const session = await getSession(id)
     if (!active || current !== detailSequence || selectedId.value !== id) return false
+    pruneTransientReasoning(session)
     detail.value = session
     detailLoaded.value = true
     operationRefreshFailed.value = false
@@ -379,6 +398,14 @@ async function loadDetail(id: string, notify = true): Promise<boolean> {
     return false
   } finally { if (active && current === detailSequence) detailLoading.value = false }
 }
+
+function pruneTransientReasoning(session: ChatSession): void {
+  const assistantIds = new Set(session.messages.filter((message) => message.role === 'assistant').map((message) => message.id))
+  for (const id of transientReasoningByMessage.value.keys()) {
+    if (!assistantIds.has(id)) transientReasoningByMessage.value.delete(id)
+  }
+}
+
 function select(id: string) {
   if (navigationBusy.value || selectedId.value === id) return
   selectedId.value = id
@@ -397,6 +424,9 @@ function newChat() {
   resetPage()
   void loadSessions()
   detailSequence++
+  transientReasoningByMessage.value.clear()
+  streamingReasoning.value = ''
+  streamProgressStage.value = null
   selectedId.value = null
   detail.value = null
   detailLoaded.value = false
@@ -424,6 +454,9 @@ function closeEditor(): void {
 }
 
 function activateBranch(session: ChatSession, source: ChatSession): void {
+  transientReasoningByMessage.value.clear()
+  streamingReasoning.value = ''
+  streamProgressStage.value = null
   preservedDrafts.set(source.id, input.value)
   detailSequence++
   selectedId.value = session.id
@@ -515,6 +548,8 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   if (sendDisabled.value || sourceMessage && historyActionsDisabled.value) return
   const source = sourceMessage ? detail.value : null
   if (sourceMessage && !source?.messages.some((message) => message.id === sourceMessage.id)) return
+  const previousAssistantMessageIds = new Set((detail.value?.messages ?? [])
+    .filter((message) => message.role === 'assistant').map((message) => message.id))
   inputError.value = ''
   inputInvalid.value = false
   branchError.value = ''
@@ -527,6 +562,8 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   if (!selectedId.value) operation.value = 'create'
   sendingContent.value = content
   streamingText.value = ''
+  streamingReasoning.value = ''
+  streamProgressStage.value = null
   stopRequested.value = false
   let id = selectedId.value
   const controller = new AbortController()
@@ -550,22 +587,36 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
     }
     operation.value = 'send'
     const sessionId = id
+    const isCurrentReply = () => active && selectedId.value === sessionId && !controller.signal.aborted && !stopRequested.value
     const onToken = (text: string): void => {
-      if (active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value) streamingText.value += text
+      if (isCurrentReply()) streamingText.value += text
     }
+    const onReasoning = (text: string): void => {
+      if (isCurrentReply()) streamingReasoning.value += text
+    }
+    const onProgress = (stage: ChatProgressStage): void => {
+      if (isCurrentReply()) streamProgressStage.value = stage
+    }
+    const callbacks = { onToken, onReasoning, onProgress }
     const session = await withRegisteredOperation(sessionId, (operationId) => {
       if (!sourceMessage) input.value = ''
       return sourceMessage && source
         ? regenerateMessage(sessionId, sourceMessage.id, {
           content, expected_updated_at: source.updated_at, operation_id: operationId,
-        }, controller.signal, onToken)
-        : sendMessage(sessionId, content, controller.signal, onToken, operationId)
+        }, controller.signal, callbacks)
+        : sendMessage(sessionId, content, controller.signal, callbacks, operationId)
     }, {
       signal: controller.signal,
       isCurrent: () => active && selectedId.value === sessionId && !stopRequested.value,
       onRegister: (pending) => { registration = pending },
     })
     if (!active || selectedId.value !== id || controller.signal.aborted) return
+    const completedAssistant = [...session.messages].reverse().find((message) =>
+      message.role === 'assistant' && !previousAssistantMessageIds.has(message.id))
+    pruneTransientReasoning(session)
+    if (streamingReasoning.value && completedAssistant) {
+      transientReasoningByMessage.value.set(completedAssistant.id, streamingReasoning.value)
+    }
     detail.value = session
     if (sourceMessage) {
       editingMessage.value = null
@@ -588,6 +639,8 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
     if (active) {
       sendingContent.value = ''
       streamingText.value = ''
+      streamingReasoning.value = ''
+      streamProgressStage.value = null
       regeneratingMessageId.value = null
       invalidateMessageResult()
       operation.value = null
@@ -764,6 +817,7 @@ onUnmounted(() => {
                   :actions-disabled="messageActionsDisabled"
                   :retryable="!!row.retryMessage"
                   :editing="editingMessage?.id === row.message.id"
+                  :reasoning-content="transientReasoningByMessage.get(row.message.id)"
                   @edit="editMessage(row.message)"
                   @retry="row.retryMessage && retry(row.retryMessage)"
                   @branch="fork(row.message)"
@@ -782,7 +836,9 @@ onUnmounted(() => {
                   </template>
                 </ChatMessageItem>
                 <ChatMessageItem v-if="operation === 'send'" :message="{ role: 'user', content: sendingContent.trim() }" />
-                <ChatMessageItem v-if="operation === 'send' && streamingText" :message="{ role: 'assistant', content: streamingText }" />
+                <ChatMessageItem v-if="operation === 'send' && (streamingText || streamingReasoning || streamProgressText)"
+                  :message="{ role: 'assistant', content: streamingText }"
+                  :response-progress="streamProgressText" :reasoning-content="streamingReasoning" :reasoning-streaming="true" />
                 <template v-for="proposal in displayedProposals" :key="proposal.id">
                   <ChatOperationCard v-if="proposal.kind === 'operation'" :proposal="proposal" :busy="proposalBusy"
                     :open="operationDialogId === proposal.id" :visible="visible && pageVisible"

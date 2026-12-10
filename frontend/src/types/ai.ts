@@ -2,6 +2,8 @@ import type { CheckId } from './inspections'
 
 export type CapabilityStatus = 'untested' | 'passed' | 'failed'
 export type ModelProtocol = 'openai_compatible' | 'anthropic'
+export type ChatProgressStage = 'model' | 'answer' | 'query_assets' | 'prepare_inspection'
+  | 'execute_readonly' | 'prepare_operation' | 'read_inspection' | 'read_readonly' | 'read_operation'
 
 export const MIN_OUTPUT_TOKENS = 1024
 export const MAX_OUTPUT_TOKENS = 65_535

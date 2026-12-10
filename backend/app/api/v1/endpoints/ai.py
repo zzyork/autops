@@ -321,8 +321,10 @@ def stream_chat(session_id: UUID, request: Request, cancelled: threading.Event,
 
     def work() -> None:
         try:
-            detail = generate(on_token=lambda text_value: enqueue("token", text_value), cancel=cancelled,
-                              deadline=deadline)
+            detail = generate(on_token=lambda text_value: enqueue("token", text_value),
+                              on_reasoning=lambda text_value: enqueue("reasoning", text_value),
+                              on_progress=lambda stage: enqueue("progress", stage),
+                              cancel=cancelled, deadline=deadline)
             enqueue("done", detail)
         except Exception as exc:
             # 复用巡检分析的受控原因日志；其他异常仅记录类型，避免泄露底层请求或凭据。
@@ -350,6 +352,10 @@ def stream_chat(session_id: UUID, request: Request, cancelled: threading.Event,
                     continue
                 if kind == "token":
                     yield event("token", {"text": payload})
+                elif kind == "reasoning":
+                    yield event("reasoning", {"text": payload})
+                elif kind == "progress":
+                    yield event("progress", {"stage": payload})
                 elif kind == "done":
                     yield event("done", {"session": payload.model_dump(mode="json")})
                     break

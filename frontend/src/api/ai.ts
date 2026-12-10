@@ -1,4 +1,4 @@
-import type { ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary } from '@/types/ai'
+import type { ChatProgressStage, ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary } from '@/types/ai'
 import { MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS } from '@/types/ai'
 import { get, HttpError, request, streamRequest } from './http'
 import { assertSSHRequestCurrent, rememberSSHOperation, withSSHIdentities } from './sshIdentity'
@@ -141,8 +141,30 @@ export async function decideProposal(sessionId: string, proposalId: string, appr
   if (taskId) rememberSSHOperation(taskId)
   return result
 }
-export const sendMessage = (id: string, content: string, signal: AbortSignal, onToken: (text: string) => void, operationId?: string) => streamRequest<ChatSession>(`${sessionPath(id)}/messages`, { body: { content, operation_id: operationId }, signal, timeoutMs: 300000, onToken, validateResult: isChatSession })
-export const regenerateMessage = (id: string, messageId: string, body: MessageRegenerationInput, signal: AbortSignal, onToken: (text: string) => void) => streamRequest<ChatSession>(`${sessionPath(id)}/messages/${encodeURIComponent(messageId)}/regenerate`, {
-  body, signal, timeoutMs: 300000, onToken,
+type ChatStreamCallbacks = {
+  onToken: (text: string) => void
+  onReasoning: (text: string) => void
+  onProgress: (stage: ChatProgressStage) => void
+}
+
+function isChatProgressStage(value: string): value is ChatProgressStage {
+  return value === 'model' || value === 'answer' || value === 'query_assets' || value === 'prepare_inspection'
+    || value === 'execute_readonly' || value === 'prepare_operation' || value === 'read_inspection'
+    || value === 'read_readonly' || value === 'read_operation'
+}
+
+function chatStreamCallbacks(callbacks: ChatStreamCallbacks) {
+  return {
+    ...callbacks,
+    onProgress: (stage: string) => {
+      if (!isChatProgressStage(stage)) throw new HttpError()
+      callbacks.onProgress(stage)
+    },
+  }
+}
+
+export const sendMessage = (id: string, content: string, signal: AbortSignal, callbacks: ChatStreamCallbacks, operationId?: string) => streamRequest<ChatSession>(`${sessionPath(id)}/messages`, { body: { content, operation_id: operationId }, signal, timeoutMs: 300000, ...chatStreamCallbacks(callbacks), validateResult: isChatSession })
+export const regenerateMessage = (id: string, messageId: string, body: MessageRegenerationInput, signal: AbortSignal, callbacks: ChatStreamCallbacks) => streamRequest<ChatSession>(`${sessionPath(id)}/messages/${encodeURIComponent(messageId)}/regenerate`, {
+  body, signal, timeoutMs: 300000, ...chatStreamCallbacks(callbacks),
   validateResult: (value): value is ChatSession => isChatSession(value) && value.id === id,
 })

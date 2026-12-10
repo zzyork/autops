@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import ChatMessageActionButton from '@/components/ChatMessageActionButton.vue'
 import ChatMarkdownContent from '@/components/ChatMarkdownContent.vue'
+import ChatReasoningPanel from '@/components/ChatReasoningPanel.vue'
 import type { ChatMessage } from '@/types/ai'
 
 const props = defineProps<{
@@ -11,6 +12,9 @@ const props = defineProps<{
   actionsDisabled?: boolean
   retryable?: boolean
   editing?: boolean
+  responseProgress?: string
+  reasoningContent?: string
+  reasoningStreaming?: boolean
 }>()
 const emit = defineEmits<{ edit: []; retry: []; branch: [] }>()
 const editAction = ref<InstanceType<typeof ChatMessageActionButton> | null>(null)
@@ -64,8 +68,12 @@ async function copy(): Promise<void> {
       </ElTag>
     </span>
     <slot v-if="editing" name="editor" />
-    <ChatMarkdownContent v-else-if="message.role === 'assistant'" class="ai-message-content" :content="message.content" />
-    <p v-else class="ai-message-content ai-message-text">{{ message.content }}</p>
+    <template v-else>
+      <ChatReasoningPanel v-if="message.role === 'assistant'"
+        :progress="responseProgress" :reasoning="reasoningContent" :streaming="reasoningStreaming" />
+      <ChatMarkdownContent v-if="message.role === 'assistant' && message.content" class="ai-message-content" :content="message.content" />
+      <p v-else-if="message.role === 'user'" class="ai-message-content ai-message-text">{{ message.content }}</p>
+    </template>
     <div v-if="message.id && !editing" class="ai-message-actions" role="group" aria-label="消息操作">
       <ChatMessageActionButton label="复制" :disabled="copyState === 'copying'" @click="copy">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 6V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h2" /></svg>

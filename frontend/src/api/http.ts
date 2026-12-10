@@ -182,13 +182,20 @@ export async function streamEvents(path: string, options: RequestOptions & {
   }
 }
 
-export async function streamRequest<T>(path: string, options: RequestOptions & { onToken: (text: string) => void; validateResult: (value: unknown) => value is T }): Promise<T> {
+export async function streamRequest<T>(path: string, options: RequestOptions & {
+  onToken: (text: string) => void
+  onReasoning: (text: string) => void
+  onProgress: (stage: string) => void
+  validateResult: (value: unknown) => value is T
+}): Promise<T> {
   let result: T | undefined
   await streamEvents(path, { ...options, method: options.method ?? 'POST', connectTimeoutMs: options.timeoutMs ?? 8000,
     idleTimeoutMs: options.timeoutMs ?? 8000, totalTimeoutMs: options.timeoutMs ?? 8000, onEvent: (event, payload) => {
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new HttpError()
       const value = payload as Record<string, unknown>
       if (event === 'token' && typeof value.text === 'string') { options.onToken(value.text); return false }
+      if (event === 'reasoning' && typeof value.text === 'string') { options.onReasoning(value.text); return false }
+      if (event === 'progress' && typeof value.stage === 'string') { options.onProgress(value.stage); return false }
       if (event === 'done' && options.validateResult(value.session)) { result = value.session; return true }
       throw new HttpError()
     } })
