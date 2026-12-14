@@ -26,7 +26,7 @@
 | `backend/app/services/inspection_checks/` | 主机巡检采集与结果校验。 |
 | `backend/app/schemas/` | 接口数据模型。 |
 | `prototypes/03-monitoring/` | 智能监控与故障管理的独立 Vue 页面原型；故障详情突出状态、AI 判断与下一步，明细按需展开。 |
-| `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为智能运维控制中心的总览与故障详情视觉候选，可独立打开，全部使用固定示例数据，待用户评审，不替代生效规范。 |
+| `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为待评审的控制中心视觉候选。[agent-chat.html](prototypes/ui-standards/agent-chat.html) 是待确认的对话任务交互原型，由 `agent-chat.ts`、`AgentChat.vue`、`AgentResourceFields.vue` 承载，通过独立 Vite 服务访问；固定数据演示额度、澄清、计划、暂停/中断、返回查看和中止，不连接真实服务，不作为正式功能。 |
 | `frontend/` | Vue、TypeScript、Vite 前端项目。 |
 | `frontend/src/` | 前端应用源码。 |
 | `frontend/src/api/` | HTTP 请求封装及 API 调用。 |
@@ -83,16 +83,19 @@
 | `backend/app/connection_models.py` | SSH 服务器信任与身份挑战数据库模型。 |
 | `backend/app/inspection_models.py` | 巡检任务、执行结果与 AI 报告数据库模型。 |
 | `backend/app/models.py` | 主机、分组、跳板机与 SSH 密钥数据库模型。 |
-| `backend/app/ai_models.py` | AI 模型连接、会话、巡检及非巡检命令计划与执行结果数据库模型。 |
+| `backend/app/ai_models.py` | AI 模型连接、会话、巡检及非巡检命令计划与执行结果，以及 Agent 根任务、工作项、事件数据库模型。 |
 | `backend/app/core/migrations/ai.py` | AI 业务数据库结构迁移。 |
 | `backend/app/schemas/ai.py` | AI 配置、会话与操作接口数据模型。 |
 | `backend/app/repositories/ai.py` | AI 配置、会话、消息分支、巡检计划及直接查看执行历史持久化。 |
-| `backend/app/services/ai_provider.py` | OpenAI 兼容与 Anthropic 模型调用协议适配。 |
-| `backend/app/services/ai_chat.py` | AI 对话、查看直执行、修改计划、会话执行记录分段读取及运维工具编排。 |
+| `backend/app/repositories/ai_tasks.py` | Agent 任务接受去重、会话资格、派发登记、中止、重启中断和事件持久化；写操作由调用方统一提交。 |
+| `backend/app/services/ai_provider.py` | OpenAI 兼容与 Anthropic 模型调用协议、流式用量采集及异常时可信统计保留。 |
+| `backend/app/services/ai_chat.py` | 兼容对话及目标驱动单 Agent 的模型/工具批次、业务上下文重建和整理，复用查看、计划及版本化结果读取。 |
+| `backend/app/services/ai_tasks.py` | Agent 持久接受、批次轮转、快照与事件、结束和澄清、中止/恢复、任务级资源结算与暂停继续，以及关联计划/报告的等待唤醒。 |
+| `backend/app/services/ai_task_resources.py` | 根任务资源阻断计算、可信用量快照合并及单调时钟活跃区间并集计量。 |
 | `backend/app/services/ai_command_policy.py` | AI 命令的有限语法分类、破坏性/间接执行拒绝及字面量命令重建。 |
 | `backend/app/services/ai_operations.py` | 查看命令直执行及已确认修改计划的共用 SSH 执行、互斥、取消和结果保存。 |
 | `backend/app/services/ai_feature_models.py` | AI 对话与巡检汇报的模型选择、响应 token 额度配置管理。 |
-| `backend/app/api/v1/endpoints/ai.py` | AI 模型配置、会话与操作管理接口。 |
+| `backend/app/api/v1/endpoints/ai.py` | AI 模型配置、会话与计划决定、兼容发送 SSE，以及持久任务创建、输入、恢复和只读事件接口。 |
 | `backend/app/api/__init__.py` | 声明 HTTP 接口包。 |
 | `backend/app/api/dependencies.py` | 接口共用数据库依赖与查询辅助。 |
 | `backend/app/api/v1/__init__.py` | 声明第一版 API 包。 |
@@ -179,7 +182,7 @@
 | `frontend/src/components/ChatOperationCard.vue` | AI 非巡检计划摘要与执行状态、确认弹窗及完整命令审阅；原始执行输出不在对话卡片展示。 |
 | `frontend/src/components/ChatTaskCard.vue` | 对话关联巡检任务的状态、AI 报告原位展开与巡检记录入口卡片。 |
 | `frontend/src/components/DisclosurePanel.vue` | 共用可展开详情面板。 |
-| `frontend/src/components/ModelConnectionDialog.vue` | 模型连接新增与编辑弹窗。 |
+| `frontend/src/components/ModelConnectionDialog.vue` | 模型连接新增与编辑弹窗；OpenAI 兼容连接可显式请求返回流式用量统计。 |
 | `frontend/src/components/FeatureModelsForm.vue` | AI 对话与巡检汇报模型选择、最大响应 token 配置表单。 |
 | `frontend/src/views/ChatView.vue` | AI 会话管理、消息编辑与重试、分支对话及流式回复页面。 |
 | `frontend/src/views/ModelConnectionsView.vue` | 模型连接管理与能力测试页面。 |

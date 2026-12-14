@@ -31,6 +31,7 @@ class ConnectionInput(Input):
     protocol: Literal["openai_compatible", "anthropic"]
     base_url: str = Field(max_length=2048)
     model: str = Field(min_length=1, max_length=200)
+    include_stream_usage: bool = Field(default=False, strict=True)
     api_key: str | None = Field(default=None, max_length=4096)
     is_default: bool = False
     is_backup: bool = False
@@ -72,6 +73,7 @@ class ConnectionResponse(BaseModel):
     protocol: Literal["openai_compatible", "anthropic"]
     base_url: str
     model: str
+    include_stream_usage: bool
     has_api_key: bool
     is_default: bool
     is_backup: bool
@@ -225,3 +227,176 @@ class Detail(Summary):
     proposals: list[Proposal]
     proposal_message_ids: dict[str, str]
     inspection_tasks: list[InspectionTaskLink] = Field(default_factory=list)
+
+
+AgentTaskStatus = Literal["queued", "running", "waiting_tasks", "waiting_input", "waiting_approval", "paused",
+                          "cancelling", "completed", "failed", "cancelled", "interrupted"]
+AgentTaskOutcome = Literal["pending", "achieved", "partial", "not_achieved", "undetermined", "rejected"]
+AgentBlockingReason = Literal["active_time_limit", "token_limit", "token_usage_unknown", "active_time_unknown"]
+AgentWorkStatus = Literal["prepared", "dispatched", "running", "completed", "failed", "cancelled", "unknown", "not_executed"]
+AgentEventKind = Literal["task_state", "work_state", "coverage", "proposal_ready", "input_required",
+                         "resource_change", "answer_committed"]
+
+
+class AgentResourceLimits(Input):
+    max_active_seconds: int | None = Field(gt=0, le=2_147_483_647, strict=True)
+    max_total_tokens: int | None = Field(gt=0, le=9_007_199_254_740_991, strict=True)
+
+
+class AgentTaskInput(Input):
+    request_id: UUID
+    mode: Literal["send", "regenerate"]
+    content: str = Field(min_length=1, max_length=8000)
+    message_id: int | None = Field(default=None, gt=0, le=2**63 - 1, strict=True)
+    expected_updated_at: AwareDatetime | None = None
+    resource_limits: AgentResourceLimits = Field(default_factory=lambda: AgentResourceLimits(
+        max_active_seconds=None, max_total_tokens=None))
+
+    @field_validator("content")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        return MessageInput.nonblank(value)
+
+    @model_validator(mode="after")
+    def history_boundary(self) -> "AgentTaskInput":
+        if self.mode == "regenerate":
+            if self.message_id is None or self.expected_updated_at is None:
+                raise ValueError("重新生成须指定原消息和会话时间")
+        elif self.message_id is not None or self.expected_updated_at is not None:
+            raise ValueError("发送新消息不能指定替换历史")
+        return self
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def utc_boundary(cls, value: datetime | None) -> datetime | None:
+        return value.astimezone(timezone.utc) if value is not None else None
+
+
+class AgentTaskUsage(Input):
+    model_requests: int = Field(default=0, ge=0, strict=True)
+    known_input_tokens: int = Field(default=0, ge=0, strict=True)
+    known_output_tokens: int = Field(default=0, ge=0, strict=True)
+    known_total_tokens: int = Field(default=0, ge=0, strict=True)
+    token_usage_complete: bool = True
+    unknown_usage_work_ids: list[UUID] = Field(default_factory=list)
+    known_active_milliseconds: int = Field(default=0, ge=0, strict=True)
+    active_time_complete: bool = True
+    unknown_active_tail: bool = False
+
+
+class AgentCheckpoint(Input):
+    schema_version: Literal[1] = 1
+    goal: str
+    constraints: list[str] = Field(default_factory=list)
+    work_summary: str = ""
+    coverage: list[dict] = Field(default_factory=list)
+    unresolved_work_ids: list[UUID] = Field(default_factory=list)
+    waiting_kind: Literal["tasks", "input", "approval"] | None = None
+    waiting_question: str | None = None
+    waiting_missing: list[str] = Field(default_factory=list)
+    finish_only: bool = False
+    post_proposal: Literal["operation", "inspection"] | None = None
+    report_generation_id: str | None = None
+
+
+class AgentEventData(Input):
+    status: AgentTaskStatus | None = None
+    outcome: AgentTaskOutcome | None = None
+    version: int | None = None
+    work_status: AgentWorkStatus | None = None
+    question: str | None = Field(default=None, max_length=2000)
+    missing: list[str] = Field(default_factory=list)
+    proposal_id: UUID | None = None
+    reason: Literal["accepted", "stop_requested", "server_restarted", "dispatch_committed", "settled"] | None = None
+
+
+class AgentTaskEvent(Input):
+    agent_task_id: UUID
+    seq: int
+    kind: AgentEventKind
+    work_id: UUID | None
+    data: AgentEventData
+    occurred_at: datetime
+
+
+class AgentControlResult(Input):
+    request_id: UUID
+    action: Literal["inputs", "resume"]
+    accepted_version: int
+
+
+class AgentTaskSnapshot(Input):
+    agent_task_id: UUID
+    session_id: UUID
+    request_id: UUID
+    status: AgentTaskStatus
+    outcome: AgentTaskOutcome
+    version: int
+    last_event_seq: int
+    resource_limits: AgentResourceLimits
+    usage: AgentTaskUsage
+    blocking_reasons: list[AgentBlockingReason]
+    in_flight_count: int
+    allowed_actions: list[Literal["stop", "inputs", "resume", "decision"]]
+    input_id: UUID | None
+    input_question: str | None = None
+    proposal_id: UUID | None
+    answer_message_id: str | None
+    control_result: AgentControlResult | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentInputRequest(Input):
+    request_id: UUID
+    expected_version: int = Field(ge=1, strict=True)
+    input_id: UUID
+    content: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("content")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        return MessageInput.nonblank(value)
+
+
+class AgentResumeRequest(Input):
+    request_id: UUID
+    expected_version: int = Field(ge=1, strict=True)
+    resource_limits: AgentResourceLimits | None = None
+
+
+class AgentFinishTask(Input):
+    outcome: Literal["pending", "achieved", "partial", "not_achieved", "undetermined", "rejected"]
+    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
+    unresolved: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AgentWorkSummary(Input):
+    goal: str
+    constraints: list[str]
+    decisions: list[str]
+    facts: list[dict]
+    hypotheses: list[str]
+    evidence_refs: list[str]
+    coverage: list[dict]
+    unresolved: list[str]
+    next_actions: list[str]
+
+
+class AgentAskUser(Input):
+    question: str = Field(min_length=1, max_length=2000)
+    missing: list[str] = Field(min_length=1, max_length=20)
+
+    @field_validator("question")
+    @classmethod
+    def nonblank_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("问题不能为空")
+        return value.strip()
+
+    @field_validator("missing")
+    @classmethod
+    def nonblank_missing(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values):
+            raise ValueError("缺失条件不能为空")
+        return [value.strip() for value in values]

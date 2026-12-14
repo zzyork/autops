@@ -32,6 +32,7 @@ class AIOperationManager:
         self.stopping = threading.Event()
         self.persistence_failed = threading.Event()
         self.tasks: dict[str, tuple[str, threading.Event, set[int]]] = {}
+        self.on_completed: Callable[[str], None] | None = None
         with sessions() as session:
             repository.interrupt_operations(session)
         self.executor = ThreadPoolExecutor(max_workers=MAX_OPERATION_WORKERS, thread_name_prefix="ai-operation")
@@ -278,3 +279,5 @@ class AIOperationManager:
         finally:
             with self.guard:
                 self.tasks.pop(proposal_id, None)
+        if not self.persistence_failed.is_set() and self.on_completed is not None:
+            self.on_completed(proposal_id)

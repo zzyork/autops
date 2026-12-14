@@ -76,7 +76,8 @@ def main() -> int:
     env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", NO_COLOR="1")
     services = [
         ("后端", [sys.executable, "-u", "-m", "uvicorn", "backend.app.main:app",
-                  "--reload", "--host", "127.0.0.1", "--port", "8000"], ROOT),
+                  "--reload", "--host", "127.0.0.1", "--port", "8000",
+                  "--timeout-graceful-shutdown", "5"], ROOT),
         ("前端", [node, str(vite)], ROOT / "frontend"),
     ]
     processes: list[tuple[str, subprocess.Popen[str]]] = []

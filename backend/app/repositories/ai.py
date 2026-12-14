@@ -1,7 +1,7 @@
 from copy import deepcopy
 from uuid import uuid4
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..ai_models import AIConnection, AIMessage, AIProposal, AISession, AIToolHistory
@@ -27,6 +27,9 @@ def primary_connection(session: Session) -> AIConnection | None:
 
 def save_connection(session: Session, data: ConnectionInput, encrypted: str | None,
                     record: AIConnection | None = None) -> AIConnection:
+    include_stream_usage = data.include_stream_usage
+    if record is not None and "include_stream_usage" not in data.model_fields_set:
+        include_stream_usage = record.include_stream_usage
     for field in ("is_default", "is_backup"):
         if getattr(data, field):
             previous = update(AIConnection).where(getattr(AIConnection, field).is_(True))
@@ -37,13 +40,15 @@ def save_connection(session: Session, data: ConnectionInput, encrypted: str | No
         record = AIConnection()
         session.add(record)
     else:
-        changed = any(getattr(record, field) != getattr(data, field)
-                      for field in ("protocol", "base_url", "model")) or encrypted is not None
+        changed = (any(getattr(record, field) != getattr(data, field)
+                       for field in ("protocol", "base_url", "model")) or encrypted is not None
+                   or record.include_stream_usage != include_stream_usage)
         if changed:
             record.config_version += 1
             record.chat_status = record.tool_status = "untested"
     for field in ("name", "protocol", "base_url", "model", "is_default", "is_backup"):
         setattr(record, field, getattr(data, field))
+    record.include_stream_usage = include_stream_usage
     if encrypted is not None:
         record.api_key_encrypted = encrypted
     session.commit()
@@ -96,8 +101,11 @@ def branch_session(session: Session, source: AISession, message_id: int, include
     return branch
 
 
-def history(session: Session, session_id: str, *, before_message_id: int | None = None) -> list[AIToolHistory]:
-    query = select(AIToolHistory).where(AIToolHistory.session_id == session_id)
+def history(session: Session, session_id: str, *, before_message_id: int | None = None,
+            agent_task_id: str | None = None) -> list[AIToolHistory]:
+    query = select(AIToolHistory).where(AIToolHistory.session_id == session_id,
+        (AIToolHistory.agent_task_id == agent_task_id if agent_task_id is not None else or_(
+            AIToolHistory.agent_task_id.is_(None), AIToolHistory.name == "readonly_execution")))
     if before_message_id is not None:
         query = query.where(AIToolHistory.message_id < before_message_id)
     return list(session.scalars(query.order_by(AIToolHistory.id)))
@@ -197,16 +205,19 @@ def replace_turn(session: Session, conversation: AISession, user: AIMessage, con
                  reply: str, calls: list[dict], pending: list[dict]) -> None:
     """Stage the replacement in the caller's locked transaction; preserve confirmed tasks."""
     replaced_history = list(session.scalars(select(AIToolHistory).where(
-        AIToolHistory.session_id == conversation.id, AIToolHistory.message_id >= user.id)))
+        AIToolHistory.session_id == conversation.id, AIToolHistory.message_id >= user.id,
+        AIToolHistory.agent_task_id.is_(None))))
     proposal_ids = {entry.result["proposal"]["id"] for entry in replaced_history
                     if entry.name in ("prepare_inspection", "prepare_operation") and isinstance(entry.result.get("proposal"), dict)
                     and isinstance(entry.result["proposal"].get("id"), str)}
     session.execute(delete(AIToolHistory).where(
         AIToolHistory.session_id == conversation.id, AIToolHistory.message_id >= user.id,
+        AIToolHistory.agent_task_id.is_(None),
         AIToolHistory.name != "readonly_execution"))
     session.execute(update(AIToolHistory).where(
         AIToolHistory.session_id == conversation.id, AIToolHistory.message_id > user.id,
-        AIToolHistory.name == "readonly_execution").values(message_id=user.id))
+        or_(AIToolHistory.agent_task_id.is_not(None), AIToolHistory.name == "readonly_execution")
+    ).values(message_id=user.id))
     if proposal_ids:
         session.execute(delete(AIProposal).where(
             AIProposal.session_id == conversation.id, AIProposal.id.in_(proposal_ids),

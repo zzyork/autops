@@ -86,6 +86,7 @@ class ModelSnapshot:
     name: str
     version: int
     max_tokens: int = REPORT_OUTPUT_TOKENS
+    include_stream_usage: bool = False
 
 
 class LogReply(BaseModel):
@@ -144,8 +145,9 @@ def analyze(client: httpx.Client, snapshot: ModelSnapshot, api_key: str | None,
                              [{"role": "system", "content": SYSTEM + OUTPUT_PROMPT},
                               {"role": "user", "content": input_text}], [], cancel=cancel,
                             deadline=deadline, max_tokens=snapshot.max_tokens,
-                            max_text=REPORT_MAX_TEXT, max_response=REPORT_MAX_RESPONSE,
-                            read_timeout_seconds=REPORT_READ_TIMEOUT_SECONDS, max_context=REPORT_MAX_CONTEXT)
+                             max_text=REPORT_MAX_TEXT, max_response=REPORT_MAX_RESPONSE,
+                             read_timeout_seconds=REPORT_READ_TIMEOUT_SECONDS, max_context=REPORT_MAX_CONTEXT,
+                             include_stream_usage=snapshot.include_stream_usage)
             if reply.calls:
                 raise ProviderError("分析返回了工具调用")
             results = validate_logs(reply.text, {item.group.id for item in records})

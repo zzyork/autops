@@ -14,6 +14,7 @@ from .schemas.health import HealthResponse
 from .services.ssh_connections import ConnectionTestManager
 from .services.inspection_tasks import InspectionManager
 from .services.ai_chat import ChatManager
+from .services.ai_tasks import AgentTaskManager
 from .services.ai_operations import AIOperationManager
 from .services.inspection_analysis import InspectionAnalysisManager
 from .services.host_basic_info import HostBasicInfoManager
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         operations = None
         analysis = None
         host_basic_info = None
+        agent_tasks = None
         try:
             manager = await run_in_threadpool(ConnectionTestManager, sessions, cipher)
             application.state.connection_tests = manager
@@ -46,6 +48,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             application.state.ai_operations = operations
             ai = await run_in_threadpool(ChatManager, sessions, cipher, settings.data_dir, operations)
             application.state.ai = ai
+            agent_tasks = await run_in_threadpool(AgentTaskManager, sessions, ai, inspections, analysis)
+            application.state.agent_tasks = agent_tasks
+            operations.on_completed = agent_tasks.proposal_completed
+            analysis.on_finished = agent_tasks.report_completed
+
+            def inspection_completed(task_id, cancel):
+                analysis.automatic(task_id, cancel)
+                agent_tasks.inspection_completed(task_id)
+
+            inspections.on_completed = inspection_completed
             yield
         finally:
             if analysis is not None:
@@ -54,8 +66,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 try:
                     try:
                         try:
-                            if operations is not None:
-                                await run_in_threadpool(operations.close)
+                            try:
+                                if agent_tasks is not None:
+                                    await run_in_threadpool(agent_tasks.close)
+                            finally:
+                                if operations is not None:
+                                    await run_in_threadpool(operations.close)
                         finally:
                             if ai is not None:
                                 await run_in_threadpool(ai.close)
@@ -89,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "Last-Event-ID"],
     )
     application.include_router(api_router, prefix="/api/v1")
 

@@ -2,7 +2,8 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, replace
+from typing import Literal
 
 import httpx
 
@@ -21,8 +22,25 @@ DEFAULT_READ_TIMEOUT_SECONDS = 20
 MAX_READ_TIMEOUT_SECONDS = 60
 
 
+@dataclass(frozen=True)
+class TokenUsage:
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    uncached_input_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
+    reasoning_output_tokens: int | None = None
+    status: Literal["complete", "partial", "unknown"] = "unknown"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
 class ProviderError(Exception):
-    pass
+    def __init__(self, message: str, *, usage: TokenUsage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage if usage is not None else TokenUsage()
 
 
 @dataclass
@@ -30,39 +48,129 @@ class Reply:
     text: str
     calls: list[dict]
     continuation: dict | None = None
+    usage: TokenUsage = field(default_factory=TokenUsage)
 
 
-def request(client: httpx.Client, protocol: str, base_url: str, model: str,
-            api_key: str | None, messages: list[dict], tools: list[dict],
-            on_token: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
-             deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS,
-               max_text: int = MAX_TEXT, max_response: int = MAX_RESPONSE,
-                read_timeout_seconds: int = DEFAULT_READ_TIMEOUT_SECONDS,
-                max_context: int = MAX_CONTEXT, *, allow_tool_calls: bool = True,
-                on_reasoning: Callable[[str], None] | None = None) -> Reply:
-    if type(max_tokens) is not int or not MIN_OUTPUT_TOKENS <= max_tokens <= MAX_OUTPUT_TOKENS:
-        raise ProviderError("模型输出限额无效")
-    if (type(max_text) is not int or not 1 <= max_text <= MAX_TEXT_BUDGET
-            or type(max_response) is not int or not 1 <= max_response <= MAX_RESPONSE_BUDGET):
-        raise ProviderError("模型响应限额无效")
-    if type(read_timeout_seconds) is not int or not 1 <= read_timeout_seconds <= MAX_READ_TIMEOUT_SECONDS:
-        raise ProviderError("模型读取时限无效")
-    if type(max_context) is not int or not 1 <= max_context <= MAX_CONTEXT_BUDGET:
-        raise ProviderError("模型输入限额无效")
+def _token_count(value: object, *, nullable: bool = False) -> int | None:
+    if value is None and nullable:
+        return None
+    if type(value) is not int or value < 0:
+        raise ProviderError("模型用量统计格式无效")
+    return value
+
+
+def _validate_usage(candidate: TokenUsage, previous: TokenUsage) -> TokenUsage:
+    for key, value in candidate.to_dict().items():
+        if key == "status":
+            continue
+        if value is not None and value < 0:
+            raise ProviderError("模型用量统计格式无效", usage=previous)
+        old = getattr(previous, key)
+        if old is not None and (value is None or value < old
+                                or previous.status == "complete" and value != old):
+            raise ProviderError("模型用量统计格式无效", usage=previous)
+    input_tokens, output_tokens, total_tokens = candidate.input_tokens, candidate.output_tokens, candidate.total_tokens
+    inputs = (candidate.uncached_input_tokens, candidate.cache_creation_input_tokens,
+              candidate.cache_read_input_tokens)
+    known_inputs = sum(value for value in inputs if value is not None)
+    if input_tokens is not None and known_inputs > input_tokens:
+        raise ProviderError("模型用量统计格式无效", usage=previous)
+    if (candidate.reasoning_output_tokens is not None and output_tokens is not None
+            and candidate.reasoning_output_tokens > output_tokens):
+        raise ProviderError("模型用量统计格式无效", usage=previous)
+    if total_tokens is not None:
+        known_inputs = input_tokens if input_tokens is not None else known_inputs
+        known_outputs = output_tokens if output_tokens is not None else candidate.reasoning_output_tokens
+        if (total_tokens < known_inputs + (known_outputs if known_outputs is not None else 0)
+                or input_tokens is not None and output_tokens is not None
+                and total_tokens != input_tokens + output_tokens):
+            raise ProviderError("模型用量统计格式无效", usage=previous)
+    return candidate
+
+
+def _openai_usage(raw: object, previous: TokenUsage, *, final: bool) -> TokenUsage:
+    try:
+        if not isinstance(raw, dict):
+            raise ProviderError("模型用量统计格式无效")
+        counts = {target: _token_count(raw.get(source), nullable=True)
+                  for source, target in (("prompt_tokens", "input_tokens"),
+                                         ("completion_tokens", "output_tokens"),
+                                         ("total_tokens", "total_tokens"))}
+        complete = final and all(value is not None for value in counts.values())
+        for source, key, target in (("prompt_tokens_details", "cached_tokens", "cache_read_input_tokens"),
+                                    ("completion_tokens_details", "reasoning_tokens", "reasoning_output_tokens")):
+            details = raw.get(source)
+            if details is not None and not isinstance(details, dict):
+                raise ProviderError("模型用量统计格式无效")
+            counts[target] = _token_count(details.get(key), nullable=True) if details is not None else None
+        updates = {key: value for key, value in counts.items() if value is not None}
+        candidate = replace(previous, **updates)
+        if candidate.input_tokens is not None and candidate.cache_read_input_tokens is not None:
+            candidate = replace(candidate, uncached_input_tokens=candidate.input_tokens - candidate.cache_read_input_tokens)
+        status = previous.status
+        if complete:
+            status = "complete"
+        elif updates and status != "complete":
+            status = "partial"
+        return _validate_usage(replace(candidate, status=status), previous)
+    except ProviderError as exc:
+        exc.usage = previous
+        raise
+
+
+def _anthropic_usage(raw: object, previous: TokenUsage, *, delta: bool) -> TokenUsage:
+    try:
+        if not isinstance(raw, dict):
+            raise ProviderError("模型用量统计格式无效")
+        updates = {}
+        for source, target in (("input_tokens", "uncached_input_tokens"),
+                                ("cache_creation_input_tokens", "cache_creation_input_tokens"),
+                                ("cache_read_input_tokens", "cache_read_input_tokens"),
+                                ("output_tokens", "output_tokens")):
+            if source in raw:
+                nullable = source != "output_tokens" and (delta or source != "input_tokens")
+                value = _token_count(raw[source], nullable=nullable)
+                if value is not None:
+                    updates[target] = value
+        details = raw.get("output_tokens_details")
+        if details is not None:
+            if not isinstance(details, dict):
+                raise ProviderError("模型用量统计格式无效")
+            thinking = _token_count(details.get("thinking_tokens"), nullable=True)
+            if thinking is not None:
+                updates["reasoning_output_tokens"] = thinking
+        candidate = replace(previous, **updates)
+        inputs = (candidate.uncached_input_tokens, candidate.cache_creation_input_tokens,
+                  candidate.cache_read_input_tokens)
+        input_tokens = sum(inputs) if all(value is not None for value in inputs) else candidate.input_tokens
+        output_tokens = candidate.output_tokens
+        total_tokens = (input_tokens + output_tokens if input_tokens is not None and output_tokens is not None
+                        else candidate.total_tokens)
+        status = previous.status
+        if updates and status != "complete":
+            status = "partial"
+        return _validate_usage(replace(candidate, input_tokens=input_tokens, total_tokens=total_tokens,
+                                       status=status), previous)
+    except ProviderError as exc:
+        exc.usage = previous
+        raise
+
+
+def request_body(protocol: str, model: str, messages: list[dict], tools: list[dict],
+                 max_tokens: int, *, allow_tool_calls: bool = True,
+                 include_stream_usage: bool = False) -> dict:
+    if type(include_stream_usage) is not bool:
+        raise ProviderError("模型用量统计配置无效")
     if protocol == "openai_compatible":
-        url = base_url + "/chat/completions"
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         body = {"model": model,
                 "messages": [{key: value for key, value in message.items() if key != "anthropic_content"}
                              for message in messages],
                 "max_tokens": max_tokens, "stream": True}
+        if include_stream_usage:
+            body["stream_options"] = {"include_usage": True}
         if tools:
             body["tools"] = [{"type": "function", "function": item} for item in tools]
     else:
-        url = base_url + ("/messages" if base_url.endswith("/v1") else "/v1/messages")
-        headers = {"anthropic-version": "2023-06-01"}
-        if api_key:
-            headers["x-api-key"] = api_key
         converted = []
         for message in messages:
             role = message["role"]
@@ -91,6 +199,37 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
     if tools and not allow_tool_calls:
         # 历史工具消息仍需要定义；只禁止本次响应发起新的调用。
         body["tool_choice"] = "none" if protocol == "openai_compatible" else {"type": "none"}
+    return body
+
+
+def request(client: httpx.Client, protocol: str, base_url: str, model: str,
+            api_key: str | None, messages: list[dict], tools: list[dict],
+            on_token: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
+             deadline: float | None = None, max_tokens: int = DEFAULT_CHAT_MAX_TOKENS,
+               max_text: int = MAX_TEXT, max_response: int = MAX_RESPONSE,
+                read_timeout_seconds: int = DEFAULT_READ_TIMEOUT_SECONDS,
+                max_context: int = MAX_CONTEXT, *, allow_tool_calls: bool = True,
+                on_reasoning: Callable[[str], None] | None = None,
+                include_stream_usage: bool = False) -> Reply:
+    if type(max_tokens) is not int or not MIN_OUTPUT_TOKENS <= max_tokens <= MAX_OUTPUT_TOKENS:
+        raise ProviderError("模型输出限额无效")
+    if (type(max_text) is not int or not 1 <= max_text <= MAX_TEXT_BUDGET
+            or type(max_response) is not int or not 1 <= max_response <= MAX_RESPONSE_BUDGET):
+        raise ProviderError("模型响应限额无效")
+    if type(read_timeout_seconds) is not int or not 1 <= read_timeout_seconds <= MAX_READ_TIMEOUT_SECONDS:
+        raise ProviderError("模型读取时限无效")
+    if type(max_context) is not int or not 1 <= max_context <= MAX_CONTEXT_BUDGET:
+        raise ProviderError("模型输入限额无效")
+    if protocol == "openai_compatible":
+        url = base_url + "/chat/completions"
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    else:
+        url = base_url + ("/messages" if base_url.endswith("/v1") else "/v1/messages")
+        headers = {"anthropic-version": "2023-06-01"}
+        if api_key:
+            headers["x-api-key"] = api_key
+    body = request_body(protocol, model, messages, tools, max_tokens, allow_tool_calls=allow_tool_calls,
+                        include_stream_usage=include_stream_usage)
     context_size = len(json.dumps(body, ensure_ascii=False))
     if context_size > max_context:
         raise ProviderError(f"会话内容超出限制（{context_size}/{max_context} 字符）")
@@ -103,6 +242,8 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
     anthropic_blocks: dict[int, dict] = {}
     finish: str | None = None
     stopped = False
+    usage = TokenUsage()
+    anthropic_output_delta = False
 
     def append_text(fragment: str) -> None:
         nonlocal text_length
@@ -132,7 +273,7 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
             raise ProviderError("模型请求超时")
 
     def consume(event: str, data: str) -> None:
-        nonlocal finish, stopped
+        nonlocal finish, stopped, usage, anthropic_output_delta
         if event == "error":
             raise ProviderError("模型请求失败")
         if protocol == "openai_compatible" and data == "[DONE]":
@@ -141,7 +282,13 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
         if not data:
             return
         payload = json.loads(data)
+        if not isinstance(payload, dict):
+            raise ProviderError("模型响应格式无效")
         if protocol == "openai_compatible":
+            if payload.get("usage") is not None:
+                # A full snapshot on a content chunk is still not the final usage frame.
+                usage = _openai_usage(payload["usage"], usage,
+                                      final=payload.get("choices") == [] and finish is not None)
             if not payload.get("choices"):
                 return
             choice = payload["choices"][0]
@@ -169,6 +316,10 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
                     raise ProviderError("模型工具参数超出限制")
             if choice.get("finish_reason") is not None:
                 finish = choice["finish_reason"]
+        elif event == "message_start":
+            message = payload["message"]
+            if "usage" in message:
+                usage = _anthropic_usage(message["usage"], usage, delta=False)
         elif event == "content_block_start":
             index = payload["index"]
             block = payload["content_block"]
@@ -205,9 +356,17 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
                 if len(item["arguments"]) > 8192:
                     raise ProviderError("模型工具参数超出限制")
         elif event == "message_delta":
-            finish = payload["delta"].get("stop_reason")
+            if "usage" in payload:
+                raw_usage = payload["usage"]
+                usage = _anthropic_usage(raw_usage, usage, delta=True)
+                if "output_tokens" in raw_usage:
+                    anthropic_output_delta = True
+            if payload["delta"].get("stop_reason") is not None:
+                finish = payload["delta"]["stop_reason"]
         elif event == "message_stop":
             stopped = True
+            if anthropic_output_delta and usage.input_tokens is not None and usage.output_tokens is not None:
+                usage = replace(usage, status="complete")
 
     try:
         check()
@@ -287,10 +446,13 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
                         "name": call["name"], "arguments": json.dumps(call["arguments"], ensure_ascii=False)}}
                     for call in parsed],
                     "anthropic_content": [anthropic_blocks[index] for index in sorted(anthropic_blocks)]}
-        result = Reply(text, parsed, continuation)
+        result = Reply(text, parsed, continuation, usage)
         if (not result.text and not result.calls) or len({call["id"] for call in parsed}) != len(parsed):
             raise ProviderError("模型响应格式无效")
         return result
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as exc:
+    except ProviderError as exc:
+        exc.usage = usage
+        raise
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, UnicodeError, AttributeError) as exc:
         # 异常原文可能带有 URL 或响应内容，只保留类型供服务端诊断。
-        raise ProviderError(f"模型请求或响应无效（{type(exc).__name__}）") from exc
+        raise ProviderError(f"模型请求或响应无效（{type(exc).__name__}）", usage=usage) from exc

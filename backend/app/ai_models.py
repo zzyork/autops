@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, JSON, String, text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, JSON, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .models import Base, utc_now
@@ -19,6 +19,7 @@ class AIConnection(Base):
     protocol: Mapped[str] = mapped_column(String(20))
     base_url: Mapped[str] = mapped_column(String(2048))
     model: Mapped[str] = mapped_column(String(200))
+    include_stream_usage: Mapped[bool] = mapped_column(default=False)
     api_key_encrypted: Mapped[str | None]
     is_default: Mapped[bool] = mapped_column(default=False)
     is_backup: Mapped[bool] = mapped_column(default=False)
@@ -60,7 +61,7 @@ class AISession(Base):
         proposal_ids = {proposal.id for proposal in self.proposals}
         message_ids: dict[str, str] = {}
         for entry in self.tool_history:
-            if entry.name not in ("prepare_inspection", "prepare_operation"):
+            if entry.agent_task_id is not None or entry.name not in ("prepare_inspection", "prepare_operation"):
                 continue
             proposal = entry.result.get("proposal")
             if (isinstance(proposal, dict) and isinstance(proposal.get("id"), str)
@@ -102,6 +103,7 @@ class AIToolHistory(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[str] = mapped_column(ForeignKey("ai_sessions.id", ondelete="CASCADE"))
     message_id: Mapped[int] = mapped_column(ForeignKey("ai_messages.id", ondelete="CASCADE"))
+    agent_task_id: Mapped[str | None] = mapped_column(ForeignKey("ai_agent_tasks.id", ondelete="CASCADE"))
     call_id: Mapped[str] = mapped_column(String(200))
     round_index: Mapped[int] = mapped_column(default=0)
     call_index: Mapped[int] = mapped_column(default=0)
@@ -109,3 +111,91 @@ class AIToolHistory(Base):
     name: Mapped[str] = mapped_column(String(80))
     arguments: Mapped[dict] = mapped_column(JSON)
     result: Mapped[dict] = mapped_column(JSON)
+
+
+AGENT_TASK_TERMINAL = ("completed", "failed", "cancelled")
+AGENT_TASK_ACTIVE = ("queued", "running", "waiting_tasks", "waiting_input", "waiting_approval", "paused", "cancelling")
+AGENT_WORK_IN_FLIGHT = ("dispatched", "running")
+
+
+class AIAgentTask(Base):
+    __tablename__ = "ai_agent_tasks"
+    __table_args__ = (
+        UniqueConstraint("session_id", "request_id", name="uq_ai_agent_task_request"),
+        Index("uq_ai_agent_task_session", "session_id", unique=True,
+              sqlite_where=text("status NOT IN ('completed', 'failed', 'cancelled')")),
+        Index("ix_ai_agent_tasks_created", "session_id", "created_at", "id"),
+        CheckConstraint("version > 0 AND last_event_seq >= 0", name="ck_ai_agent_task_version"),
+        CheckConstraint("status IN ('queued', 'running', 'waiting_tasks', 'waiting_input', 'waiting_approval', "
+                        "'paused', 'cancelling', 'completed', 'failed', 'cancelled', 'interrupted')",
+                        name="ck_ai_agent_task_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("ai_sessions.id", ondelete="CASCADE"))
+    request_id: Mapped[str] = mapped_column(String(36))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(12))
+    goal: Mapped[str]
+    trigger_message_id: Mapped[int | None] = mapped_column(ForeignKey("ai_messages.id", ondelete="SET NULL"))
+    answer_message_id: Mapped[int | None] = mapped_column(ForeignKey("ai_messages.id", ondelete="SET NULL"))
+    history_updated_at: Mapped[datetime]
+    connection_id: Mapped[int] = mapped_column(ForeignKey("ai_connections.id", ondelete="RESTRICT"))
+    connection_version: Mapped[int]
+    max_output_tokens: Mapped[int]
+    status: Mapped[str] = mapped_column(String(24))
+    outcome: Mapped[str] = mapped_column(String(24), default="pending")
+    version: Mapped[int] = mapped_column(default=1)
+    run_id: Mapped[str] = mapped_column(String(36))
+    owner_generation: Mapped[str | None] = mapped_column(String(36))
+    resource_limits: Mapped[dict] = mapped_column(JSON)
+    usage: Mapped[dict] = mapped_column(JSON)
+    blocking_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    checkpoint: Mapped[dict] = mapped_column(JSON)
+    inputs: Mapped[list] = mapped_column(JSON, default=list)
+    input_id: Mapped[str | None] = mapped_column(String(36))
+    proposal_id: Mapped[str | None] = mapped_column(ForeignKey("ai_proposals.id", ondelete="SET NULL"))
+    active_interval_open: Mapped[bool] = mapped_column(default=False)
+    last_sample_at: Mapped[datetime | None]
+    last_event_seq: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
+class AIAgentWork(Base):
+    __tablename__ = "ai_agent_work"
+    __table_args__ = (
+        UniqueConstraint("agent_task_id", "action", "request_id", name="uq_ai_agent_control_request"),
+        Index("ix_ai_agent_work_task_state", "agent_task_id", "status"),
+        CheckConstraint("kind IN ('model', 'tool', 'analysis', 'control')", name="ck_ai_agent_work_kind"),
+        CheckConstraint("status IN ('prepared', 'dispatched', 'running', 'completed', 'failed', "
+                        "'cancelled', 'unknown', 'not_executed')", name="ck_ai_agent_work_status"),
+        CheckConstraint("(kind = 'control' AND request_id IS NOT NULL AND action IN ('inputs', 'resume')) OR "
+                        "(kind != 'control' AND request_id IS NULL)", name="ck_ai_agent_work_request"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    agent_task_id: Mapped[str] = mapped_column(ForeignKey("ai_agent_tasks.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(String(36))
+    parent_work_id: Mapped[str | None] = mapped_column(ForeignKey("ai_agent_work.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(12))
+    action: Mapped[str] = mapped_column(String(80))
+    request_id: Mapped[str | None] = mapped_column(String(36))
+    input_digest: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24))
+    result_refs: Mapped[dict] = mapped_column(JSON, default=dict)
+    usage: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+
+class AIAgentEvent(Base):
+    __tablename__ = "ai_agent_events"
+
+    agent_task_id: Mapped[str] = mapped_column(ForeignKey("ai_agent_tasks.id", ondelete="CASCADE"), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    work_id: Mapped[str | None] = mapped_column(ForeignKey("ai_agent_work.id", ondelete="SET NULL"))
+    data: Mapped[dict] = mapped_column(JSON)
+    occurred_at: Mapped[datetime] = mapped_column(default=utc_now)

@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
@@ -23,9 +24,11 @@ MAX_PENDING_ANALYSES = 8
 
 
 class InspectionAnalysisManager:
-    def __init__(self, sessions: sessionmaker[Session], cipher: Fernet, data_dir: Path):
+    def __init__(self, sessions: sessionmaker[Session], cipher: Fernet, data_dir: Path,
+                 on_finished: Callable[[str, str], None] | None = None):
         self.sessions, self.cipher = sessions, cipher
         self.data_dir = data_dir
+        self.on_finished = on_finished
         self.guard = threading.Lock()
         self.stopping = threading.Event()
         self.persistence_failed = threading.Event()
@@ -100,7 +103,8 @@ class InspectionAnalysisManager:
                 if connection is not None and connection.chat_status == "passed":
                     snapshot = ModelSnapshot(connection.protocol, connection.base_url, connection.model,
                                              connection.api_key_encrypted, f"{connection.name} / {connection.model}",
-                                             connection.config_version, max_tokens=config.inspection_report_max_tokens)
+                                              connection.config_version, max_tokens=config.inspection_report_max_tokens,
+                                              include_stream_usage=connection.include_stream_usage)
                 status = "queued" if snapshot is not None else "unavailable"
                 full = self.pending >= MAX_PENDING_ANALYSES
                 if full and snapshot is not None:
@@ -199,6 +203,9 @@ class InspectionAnalysisManager:
                 current = self.progress.get(task_id)
                 if current is not None and current[0] == generation_id:
                     self.progress.pop(task_id, None)
+            # Notify after all report sessions and the manager lock have been released.
+            if self.on_finished is not None:
+                self.on_finished(task_id, generation_id)
 
     def cancel(self, task_id: str) -> None:
         with self.guard:

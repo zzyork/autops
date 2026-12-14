@@ -9,7 +9,7 @@ import type { ModelConnection, ModelConnectionInput } from '@/types/ai'
 
 const props = defineProps<{ modelValue: boolean; connection: ModelConnection | null; copySource?: ModelConnection | null }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [] }>()
-const form = reactive<ModelConnectionInput>({ name: '', protocol: 'openai_compatible', base_url: '', model: '', api_key: '', is_default: false, is_backup: false })
+const form = reactive<ModelConnectionInput>({ name: '', protocol: 'openai_compatible', base_url: '', model: '', include_stream_usage: false, api_key: '', is_default: false, is_backup: false })
 const saving = ref(false)
 const error = ref('')
 const invalidField = ref<'name' | 'base_url' | 'model' | null>(null)
@@ -25,7 +25,8 @@ watch(() => [props.modelValue, props.connection, props.copySource] as const, () 
   Object.assign(form, source ? {
     name: source.name, protocol: source.protocol, base_url: source.base_url,
     model: source.model, api_key: '', is_default: source.is_default, is_backup: source.is_backup,
-  } : { name: '', protocol: 'openai_compatible', base_url: '', model: '', api_key: '', is_default: false, is_backup: false })
+    include_stream_usage: source.include_stream_usage,
+  } : { name: '', protocol: 'openai_compatible', base_url: '', model: '', include_stream_usage: false, api_key: '', is_default: false, is_backup: false })
   saving.value = false
   error.value = ''
   invalidField.value = null
@@ -78,6 +79,10 @@ async function save() {
       <FieldError v-if="invalidField === 'model'" :id="`${errorId}-model`" :message="error" />
       <label class="field"><span>API Key</span><ElInput v-model="form.api_key" type="password" show-password autocomplete="new-password" :placeholder="connection?.has_api_key ? '留空保留已保存的密钥' : '本地服务可留空'" /></label>
       <p v-if="!connection && copySource?.has_api_key" class="ui-item-secondary">已保存的 API Key 无法复制，请重新填写。</p>
+      <template v-if="form.protocol === 'openai_compatible'">
+        <label class="ai-default-field">请求返回用量统计 <ElSwitch v-model="form.include_stream_usage" aria-label="请求返回用量统计" :disabled="saving" /></label>
+        <p class="ui-field-hint">仅在服务支持时启用；开启后需重新测试，新建会话使用。</p>
+      </template>
       <label class="ai-default-field">设为主模型 <ElSwitch v-model="form.is_default" @change="form.is_default && (form.is_backup = false)" /></label>
       <label class="ai-default-field">设为备用模型 <ElSwitch v-model="form.is_backup" @change="form.is_backup && (form.is_default = false)" /></label>
     </div>

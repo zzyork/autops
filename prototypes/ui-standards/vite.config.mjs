@@ -6,6 +6,7 @@ export default {
   base: './',
   plugins: [vue()],
   resolve: { alias: {
+    '@': fileURLToPath(new URL('../../frontend/src', import.meta.url)),
     vue: fileURLToPath(new URL('../../frontend/node_modules/vue/dist/vue.esm-bundler.js', import.meta.url)),
     'element-plus': fileURLToPath(new URL('../../frontend/node_modules/element-plus', import.meta.url)),
   } },
@@ -13,5 +14,6 @@ export default {
   build: { outDir: 'dist', rollupOptions: { input: {
     rules: fileURLToPath(new URL('index.html', import.meta.url)),
     controlCenter: fileURLToPath(new URL('control-center.html', import.meta.url)),
+    agentChat: fileURLToPath(new URL('agent-chat.html', import.meta.url)),
   } } },
 }

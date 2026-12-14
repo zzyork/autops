@@ -6,12 +6,12 @@ import threading
 import time
 from collections.abc import Callable
 from functools import partial
-from typing import Annotated
+from typing import Annotated, Literal
 
 import anyio
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -19,9 +19,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 
 from ...dependencies import Database, commit
-from ....ai_models import AIConnection, AIMessage, AIProposal, AISession
+from ....ai_models import AGENT_TASK_ACTIVE, AIAgentTask, AIConnection, AIMessage, AIProposal, AISession
 from ....repositories import ai as repository
-from ....schemas.ai import (BranchInput, ConnectionInput, ConnectionResponse, DecisionInput, Detail,
+from ....schemas.ai import (AgentInputRequest, AgentResumeRequest, AgentTaskInput, AgentTaskSnapshot,
+                             BranchInput, ConnectionInput, ConnectionResponse, DecisionInput, Detail,
                              FeatureModels, MessageInput, OperationRegistration, RegenerateInput, SessionActivity, Summary)
 from ....schemas.pagination import DEFAULT_PAGE_SIZE, PageNumber, PageResponse, PageSize
 from ....services.ai_feature_models import (config_guard, feature_connection, load_feature_models,
@@ -201,11 +202,13 @@ def session_activity(session_id: UUID, request: Request, session: Database) -> S
     chat_running, chat_stopping = request.app.state.ai.activity(str(session_id))
     operation_running, operation_stopping = request.app.state.ai_operations.activity(str(session_id))
     task_ids = repository.linked_task_ids(session, str(session_id))
+    agent_status = session.scalar(select(AIAgentTask.status).where(
+        AIAgentTask.session_id == str(session_id), AIAgentTask.status.in_(AGENT_TASK_ACTIVE)))
     session.rollback()
     inspection_running, inspection_stopping = request.app.state.inspections.activity(task_ids)
     report_running, report_stopping = request.app.state.inspection_analysis.activity(task_ids)
-    return SessionActivity(running=chat_running or operation_running or inspection_running or report_running,
-                           stopping=chat_stopping or operation_stopping or inspection_stopping or report_stopping)
+    return SessionActivity(running=chat_running or operation_running or inspection_running or report_running or agent_status is not None,
+                           stopping=chat_stopping or operation_stopping or inspection_stopping or report_stopping or agent_status == "cancelling")
 
 
 @router.get("/sessions/{session_id}/activity", response_model=SessionActivity)
@@ -217,6 +220,8 @@ def read_session_activity(session_id: UUID, request: Request, session: Database)
 @router.post("/sessions/{session_id}/stop", response_model=SessionActivity)
 def stop_session(session_id: UUID, request: Request, session: Database) -> SessionActivity:
     require_session(session, session_id)
+    session.rollback()
+    request.app.state.agent_tasks.cancel_session(str(session_id))
     request.app.state.ai.cancel(str(session_id))
     request.app.state.ai_operations.cancel(str(session_id))
     task_ids = repository.linked_task_ids(session, str(session_id))
@@ -226,6 +231,73 @@ def stop_session(session_id: UUID, request: Request, session: Database) -> Sessi
     for task_id in task_ids:
         request.app.state.inspection_analysis.cancel(task_id)
     return session_activity(session_id, request, session)
+
+
+@router.get("/sessions/{session_id}/agent-tasks", response_model=PageResponse[AgentTaskSnapshot])
+def list_agent_tasks(session_id: UUID, request: Request, page: PageNumber = 1,
+                     page_size: PageSize = DEFAULT_PAGE_SIZE, request_id: UUID | None = None) -> PageResponse[AgentTaskSnapshot]:
+    return request.app.state.agent_tasks.list_tasks(
+        str(session_id), page, page_size, str(request_id) if request_id is not None else None)
+
+
+@router.post("/sessions/{session_id}/agent-tasks", response_model=AgentTaskSnapshot, status_code=202)
+def create_agent_task(session_id: UUID, data: AgentTaskInput, request: Request, response: Response) -> AgentTaskSnapshot:
+    result = request.app.state.agent_tasks.accept(str(session_id), data)
+    response.headers["Location"] = f"/api/v1/ai/agent-tasks/{result.agent_task_id}"
+    return result
+
+
+@router.post("/agent-tasks/{agent_task_id}/inputs", response_model=AgentTaskSnapshot, status_code=202)
+def input_agent_task(agent_task_id: UUID, data: AgentInputRequest, request: Request) -> AgentTaskSnapshot:
+    return request.app.state.agent_tasks.submit_input(str(agent_task_id), data)
+
+
+@router.post("/agent-tasks/{agent_task_id}/resume", response_model=AgentTaskSnapshot, status_code=202)
+def resume_agent_task(agent_task_id: UUID, data: AgentResumeRequest, request: Request) -> AgentTaskSnapshot:
+    return request.app.state.agent_tasks.resume(str(agent_task_id), data)
+
+
+@router.get("/agent-tasks/{agent_task_id}", response_model=AgentTaskSnapshot)
+def read_agent_task(agent_task_id: UUID, request: Request,
+                    control_action: Literal["inputs", "resume"] | None = None,
+                    control_request_id: UUID | None = None) -> AgentTaskSnapshot:
+    if (control_action is None) != (control_request_id is None):
+        raise HTTPException(422, "参数格式不正确，请检查该字段")
+    return request.app.state.agent_tasks.read(
+        str(agent_task_id), control_action, str(control_request_id) if control_request_id is not None else None)
+
+
+@router.get("/agent-tasks/{agent_task_id}/events", response_class=StreamingResponse)
+def agent_task_events(agent_task_id: UUID, request: Request,
+                      after_seq: Annotated[int, Query(ge=0, le=9_007_199_254_740_991)],
+                      last_event_id: Annotated[str | None, Header(max_length=16)] = None) -> StreamingResponse:
+    if last_event_id is not None:
+        if not last_event_id.isascii() or not last_event_id.isdecimal():
+            raise HTTPException(422, "参数格式不正确，请检查该字段")
+        if int(last_event_id) != after_seq:
+            raise HTTPException(409, "事件位置不一致")
+    manager = request.app.state.agent_tasks
+    first_batch = manager.event_batch(str(agent_task_id), after_seq)
+
+    async def stream():
+        cursor = after_seq
+        rows, ended = first_batch
+        last_heartbeat = time.monotonic()
+        while not manager.closed.is_set():
+            for row in rows:
+                yield f"id: {row.seq}\n" + event(row.kind, row.model_dump(mode="json"))
+                cursor = row.seq
+            if ended:
+                return
+            if time.monotonic() - last_heartbeat >= 15:
+                yield ": keepalive\n\n"
+                last_heartbeat = time.monotonic()
+            if not rows:
+                await asyncio.sleep(0.5)
+            rows, ended = await run_in_threadpool(manager.event_batch, str(agent_task_id), cursor)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/sessions/{session_id}/operations", response_model=OperationRegistration, status_code=201)
@@ -377,7 +449,8 @@ def stream_chat(session_id: UUID, request: Request, cancelled: threading.Event,
 def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Request, session: Database) -> AISession:
     request.app.state.ai_operations.ensure_available()
     ai = request.app.state.ai
-    cancelled = ai.acquire(str(session_id), data.operation_id.hex if data.operation_id is not None else None)
+    cancelled = ai.acquire(str(session_id), data.operation_id.hex if data.operation_id is not None else None,
+                           proposal_id=str(proposal_id))
     try:
         session.rollback()
         if data.approve:
@@ -390,15 +463,22 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
         proposal = session.get(AIProposal, str(proposal_id))
         if proposal is None or proposal.session_id != conversation.id:
             raise HTTPException(404, "计划不存在")
+        agent_tasks = request.app.state.agent_tasks
         if proposal.status == ("confirmed" if data.approve else "cancelled"):
             return conversation
         if proposal.status != "pending":
             raise HTTPException(409, "计划已处理")
+        waiting_task = agent_tasks.waiting_proposal(session, proposal.id)
+        waiting_task_id = waiting_task.id if waiting_task is not None else None
         if cancelled.is_set():
             raise HTTPException(409, "请求已取消")
         if not data.approve:
             proposal.status = "cancelled"
+            if waiting_task_id is not None:
+                agent_tasks.reject_proposal(session, waiting_task_id)
             commit(session)
+            if waiting_task_id is not None:
+                agent_tasks.notify_ready(waiting_task_id)
             return conversation
         record = require_connection(session, conversation.connection_id)
         if conversation.connection_version != record.config_version:
@@ -406,6 +486,8 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
         if record.chat_status != "passed" or record.tool_status != "passed":
             raise HTTPException(409, "模型测试未通过，不能执行 AI 运维计划")
         if proposal.kind == "operation":
+            if waiting_task_id is not None:
+                agent_tasks.approval_started(session, waiting_task_id, proposal)
             request.app.state.ai_operations.start(session, proposal, cancelled)
             if cancelled.is_set():
                 request.app.state.ai_operations.cancel(str(session_id))
@@ -427,6 +509,8 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
                 raise HTTPException(409, "请求已取消")
             proposal.status = "confirmed"
             proposal.task_id = task.id
+            if waiting_task_id is not None:
+                agent_tasks.approval_started(session, waiting_task_id, proposal)
 
         task = request.app.state.inspections.start(session, selected, config, before_commit=link)
         if cancelled.is_set():

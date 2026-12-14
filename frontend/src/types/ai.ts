@@ -13,6 +13,7 @@ export interface ModelConnectionInput {
   protocol: ModelProtocol
   base_url: string
   model: string
+  include_stream_usage: boolean
   api_key: string
   is_default: boolean
   is_backup: boolean

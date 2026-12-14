@@ -51,7 +51,7 @@ call :message "[4/4] \u5728\u5f53\u524d\u7ec8\u7aef\u542f\u52a8\u524d\u540e\u7ae
 set "AUTOPS_START_COMMAND=".venv\Scripts\python.exe" -u scripts\run_dev.py"
 goto launch
 :backend
-set "AUTOPS_START_COMMAND=".venv\Scripts\python.exe" -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000"
+set "AUTOPS_START_COMMAND=".venv\Scripts\python.exe" -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 5"
 goto launch
 :frontend
 set "AUTOPS_START_COMMAND=node frontend\node_modules\vite\bin\vite.js frontend"
