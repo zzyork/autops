@@ -4,6 +4,7 @@ import { ElButton, ElTooltip } from 'element-plus'
 
 const props = defineProps<{
   label: string
+  hideTooltip?: boolean
   disabled?: boolean
   loading?: boolean
   primary?: boolean
@@ -29,7 +30,8 @@ defineExpose({ focus })
 
 <template>
   <!-- Tooltip 不接管 Enter / Space，保留按钮的原生键盘操作。 -->
-  <ElTooltip ref="tooltip" :content="label" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]" :enterable="false">
+  <ElTooltip ref="tooltip" :content="label" placement="top" :disabled="hideTooltip"
+    :trigger="['hover', 'focus']" :trigger-keys="[]" :enterable="false">
     <span class="ai-message-action-trigger" @focusin="tooltip?.onOpen($event)" @focusout="tooltip?.onClose($event)">
       <ElButton
         ref="button"

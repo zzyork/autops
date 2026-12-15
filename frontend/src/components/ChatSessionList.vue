@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from 'vue'
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElTooltip } from 'element-plus'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput } from 'element-plus'
 import ChatMessageActionButton from '@/components/ChatMessageActionButton.vue'
 import FieldError from '@/components/FieldError.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
@@ -118,14 +118,12 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
               <FieldError :id="`${nameId}-error`" :message="error" />
             </div>
             <template v-else>
-              <ElTooltip :content="session.title" placement="right" popper-class="ai-session-tooltip"
-                :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="500" :enterable="false" :persistent="false">
-                <button type="button" class="ai-session-select" :data-session-id="session.id" :disabled="busy"
-                  :aria-current="selectedId === session.id" :aria-label="session.pinned_at ? `已置顶，${session.title}` : undefined"
-                  @click="emit('select', session.id)">{{ session.title }}</button>
-              </ElTooltip>
+              <button type="button" class="ai-session-select" :data-session-id="session.id" :disabled="busy"
+                :aria-current="selectedId === session.id" :aria-label="session.pinned_at ? `已置顶，${session.title}` : undefined"
+                @click="emit('select', session.id)">{{ session.title }}</button>
               <div class="ai-session-tools">
-                <ChatMessageActionButton :label="session.pinned_at ? '取消置顶' : '置顶'" :disabled="disabled || isGenerating(session.id)" @click="act(session, 'pin')">
+                <ChatMessageActionButton :label="session.pinned_at ? '取消置顶' : '置顶'" hide-tooltip
+                  :disabled="disabled || isGenerating(session.id)" @click="act(session, 'pin')">
                   <svg class="ai-message-action-icon ai-session-pin" :class="{ pinned: session.pinned_at }" viewBox="0 0 24 24" aria-hidden="true"><path :d="pinPath" /></svg>
                 </ChatMessageActionButton>
                 <ElDropdown trigger="click" placement="bottom-end" :disabled="disabled || isGenerating(session.id)" :persistent="false"
