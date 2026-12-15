@@ -8,10 +8,9 @@ const props = defineProps<{
   streaming?: boolean
 }>()
 
-const expanded = ref(props.streaming === true && !!props.reasoning)
+const expanded = ref(false)
 
-watch(() => [props.reasoning, props.streaming], ([reasoning, streaming], [previousReasoning]) => {
-  if (streaming && reasoning && !previousReasoning) expanded.value = true
+watch(() => props.streaming, (streaming) => {
   if (!streaming) expanded.value = false
 })
 </script>
