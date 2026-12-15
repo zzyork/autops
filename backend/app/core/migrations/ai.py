@@ -36,6 +36,13 @@ def migrate_ai(engine: Engine) -> None:
             WHEN NEW.is_default = 1 AND NEW.is_backup = 1
             BEGIN SELECT RAISE(ABORT, '同一连接不能同时作为主模型和备用模型'); END
         """))
+        session_columns = {item["name"] for item in inspect(connection).get_columns("ai_sessions")}
+        if "title_manual" not in session_columns:
+            connection.execute(text("ALTER TABLE ai_sessions ADD COLUMN title_manual BOOLEAN NOT NULL DEFAULT 0"))
+        if "pinned_at" not in session_columns:
+            connection.execute(text("ALTER TABLE ai_sessions ADD COLUMN pinned_at DATETIME"))
+        if "archived_at" not in session_columns:
+            connection.execute(text("ALTER TABLE ai_sessions ADD COLUMN archived_at DATETIME"))
         message_columns = {item["name"] for item in inspect(connection).get_columns("ai_messages")}
         if "in_flight" not in message_columns:
             connection.execute(text("ALTER TABLE ai_messages ADD COLUMN in_flight BOOLEAN NOT NULL DEFAULT 0"))

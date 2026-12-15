@@ -1,6 +1,7 @@
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,7 @@ from ..inspection_models import InspectionAIReport, InspectionTask
 from ..models import utc_now
 from ..schemas.ai import ConnectionInput
 from ..schemas.pagination import DEFAULT_PAGE_SIZE
+from . import ai_tasks, inspection_analysis, inspections
 from .pagination import fetch_rows
 
 
@@ -56,10 +58,10 @@ def save_connection(session: Session, data: ConnectionInput, encrypted: str | No
     return record
 
 
-def sessions(session: Session, page: int | None = None,
-              page_size: int = DEFAULT_PAGE_SIZE) -> list[AISession] | tuple[list[AISession], int]:
+def sessions(session: Session, page: int | None = None, page_size: int = DEFAULT_PAGE_SIZE,
+             *, legacy_limit: int | None = 100) -> list[AISession] | tuple[list[AISession], int]:
     query = select(AISession).order_by(AISession.updated_at.desc(), AISession.id.desc())
-    return fetch_rows(session, query, page, page_size, legacy_limit=100)
+    return fetch_rows(session, query, page, page_size, legacy_limit=legacy_limit)
 
 
 def create_session(session: Session, record: AIConnection) -> AISession:
@@ -72,6 +74,36 @@ def create_session(session: Session, record: AIConnection) -> AISession:
 
 def get_session(session: Session, session_id: str) -> AISession | None:
     return session.get(AISession, session_id)
+
+
+def require_session(session: Session, session_id: str | UUID, *, writable: bool = False) -> AISession:
+    conversation = get_session(session, str(session_id))
+    if conversation is None:
+        raise HTTPException(404, "会话不存在")
+    if writable and conversation.archived_at is not None:
+        raise HTTPException(409, "会话已归档，请先取消归档")
+    return conversation
+
+
+def ensure_messages_idle(session: Session, session_id: str) -> None:
+    if session.scalar(select(AIMessage.id).where(
+            AIMessage.session_id == session_id, AIMessage.in_flight.is_(True)).limit(1)) is not None:
+        raise HTTPException(409, "会话存在尚未结束的消息")
+
+
+def ensure_archivable(session: Session, session_id: str) -> None:
+    ai_tasks.ensure_session_idle(session, session_id)
+    ensure_messages_idle(session, session_id)
+    # 在归档写事务中复核任务状态，覆盖执行器检查后刚被认领的关联报告。
+    blocked = select(AIProposal.id).outerjoin(InspectionTask, AIProposal.task_id == InspectionTask.id).outerjoin(
+        InspectionAIReport, AIProposal.task_id == InspectionAIReport.task_id).where(
+        AIProposal.session_id == session_id, or_(
+            AIProposal.status == "pending",
+            AIProposal.execution["status"].as_string().in_(("queued", "running")),
+            InspectionTask.status.in_(inspections.ACTIVE),
+            InspectionAIReport.status.in_(inspection_analysis.ACTIVE)))
+    if session.scalar(blocked.limit(1)) is not None:
+        raise HTTPException(409, "会话存在执行中或待确认的计划")
 
 
 def branch_session(session: Session, source: AISession, message_id: int, include_message: bool) -> AISession:
@@ -166,13 +198,17 @@ def linked_task_ids(session: Session, session_id: str) -> list[str]:
         AIProposal.session_id == session_id, AIProposal.task_id.is_not(None)).distinct()))
 
 
-def add_user(session: Session, conversation: AISession, content: str) -> AIMessage:
+def add_user(session: Session, conversation: AISession, content: str, *, commit: bool = True) -> AIMessage:
+    if conversation.title == "新会话" and not conversation.title_manual:
+        # 首问也可能是“新会话”；写入时复核手动命名，避免覆盖并发重命名。
+        session.execute(update(AISession).where(
+            AISession.id == conversation.id, AISession.title_manual.is_(False),
+            ~AISession.messages.any()).values(title=content[:100]))
     message = AIMessage(session_id=conversation.id, role="user", content=content, status="failed", in_flight=True)
     session.add(message)
-    if conversation.title == "新会话":
-        conversation.title = content[:100]
     conversation.updated_at = utc_now()
-    session.commit()
+    if commit:
+        session.commit()
     return message
 
 

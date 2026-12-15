@@ -39,6 +39,9 @@ class AISession(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     title: Mapped[str] = mapped_column(String(100))
+    title_manual: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    pinned_at: Mapped[datetime | None]
+    archived_at: Mapped[datetime | None]
     connection_id: Mapped[int] = mapped_column(ForeignKey("ai_connections.id", ondelete="RESTRICT"))
     connection_version: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(default=utc_now)

@@ -26,6 +26,7 @@
 | `backend/app/services/inspection_checks/` | 主机巡检采集与结果校验。 |
 | `backend/app/schemas/` | 接口数据模型。 |
 | `prototypes/03-monitoring/` | 智能监控与故障管理的独立 Vue 页面原型；故障详情突出状态、AI 判断与下一步，明细按需展开。 |
+| [会话列表原型](prototypes/ui-standards/sessions.html) | 浏览器直接打开，使用本地示例演示置顶、重命名、删除和归档管理，不连接真实服务。 |
 | `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为待评审的控制中心视觉候选。[agent-chat.html](prototypes/ui-standards/agent-chat.html) 是待确认的对话任务交互原型，由 `agent-chat.ts`、`AgentChat.vue`、`AgentResourceFields.vue` 承载，通过独立 Vite 服务访问；固定数据演示额度、澄清、计划、暂停/中断、返回查看和中止，不连接真实服务，不作为正式功能。 |
 | `frontend/` | Vue、TypeScript、Vite 前端项目。 |
 | `frontend/src/` | 前端应用源码。 |
@@ -185,6 +186,8 @@
 | `frontend/src/components/ModelConnectionDialog.vue` | 模型连接新增与编辑弹窗；OpenAI 兼容连接可显式请求返回流式用量统计。 |
 | `frontend/src/components/FeatureModelsForm.vue` | AI 对话与巡检汇报模型选择、最大响应 token 配置表单。 |
 | `frontend/src/views/ChatView.vue` | AI 会话管理、消息编辑与重试、分支对话及流式回复页面。 |
+| `frontend/src/components/ChatSessionList.vue` | 会话列表展开与收起、置顶、重命名、归档及删除入口。 |
+| `frontend/src/components/ChatArchiveDialog.vue` | 已归档会话搜索、只读查看、取消归档和删除入口。 |
 | `frontend/src/views/ModelConnectionsView.vue` | 模型连接管理与能力测试页面。 |
 | `frontend/src/styles/ai.css` | AI 对话与模型配置样式。 |
 | `frontend/src/components/sshConnectionTest.ts` | 单台 SSH 连接测试流程与行内状态管理。 |

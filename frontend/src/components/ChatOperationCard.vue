@@ -5,10 +5,11 @@ import { SYSTEM_ERROR_MESSAGE } from '@/api/http'
 import type { InspectionProposal, OperationResultStatus, OperationStatus } from '@/types/ai'
 import type { ExecutionState } from '@/types/executionStatus'
 
-const props = defineProps<{ proposal: InspectionProposal; busy: boolean; open: boolean; visible: boolean }>()
+const props = defineProps<{ proposal: InspectionProposal; busy: boolean; open: boolean; visible: boolean; readOnly?: boolean }>()
 const emit = defineEmits<{ open: []; close: []; closed: []; decide: [id: string, approve: boolean] }>()
 const planContent = useTemplateRef<HTMLDivElement>('planContent')
 const pendingDecision = shallowRef<boolean | null>(null)
+const canDecide = computed(() => !props.readOnly && props.proposal.status === 'pending')
 const statusLabels: Record<OperationStatus | OperationResultStatus, string> = {
   queued: '等待执行', running: '正在执行', succeeded: '执行成功', failed: '执行失败',
   unknown: '结果未知', interrupted: '已中止', skipped: '未执行',
@@ -41,7 +42,7 @@ function close(): void {
   emit('close')
 }
 function decide(approve: boolean): void {
-  if (props.busy || !props.visible || props.proposal.status !== 'pending') return
+  if (props.busy || !props.visible || !canDecide.value) return
   pendingDecision.value = approve
   emit('close')
 }
@@ -50,7 +51,7 @@ function finishClose(): void {
   pendingDecision.value = null
   emit('closed')
   // 先释放计划弹窗的焦点与滚动锁，再进入共用 SSH 身份确认流程。
-  if (approve !== null && props.visible && !props.busy && props.proposal.status === 'pending') {
+  if (approve !== null && props.visible && !props.busy && canDecide.value) {
     emit('decide', props.proposal.id, approve)
   }
 }
@@ -69,7 +70,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
     </div>
     <p class="ui-text-muted">运维计划 · {{ proposal.hosts.length }} 台目标主机 · {{ proposal.commands.length }} 步命令</p>
     <div class="ai-proposal-actions">
-      <ElButton :disabled="busy || !visible" @click="emit('open')">{{ proposal.status === 'pending' ? '查看并确认' : '查看运维计划' }}</ElButton>
+      <ElButton :disabled="busy || !visible" @click="emit('open')">{{ canDecide ? '查看并确认' : '查看运维计划' }}</ElButton>
     </div>
     <template v-if="proposal.status === 'confirmed'">
       <p v-if="uncertain" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete" role="status">任务可能已经在远端执行，取消或断连不代表回滚。结果未知的命令不会自动重试，请先核对远端状态。</p>
@@ -79,7 +80,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
   </section>
   <ElDialog
     :model-value="open && visible"
-    :title="proposal.status === 'pending' ? '确认运维计划' : '运维计划'"
+    :title="canDecide ? '确认运维计划' : '运维计划'"
     class="operation-dialog"
     body-class="operation-dialog-body" footer-class="operation-dialog-footer"
     align-center append-to-body :close-on-click-modal="false"
@@ -90,7 +91,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
   >
     <template #header="{ titleId }">
       <div class="operation-summary">
-        <h2 :id="titleId" class="operation-dialog-title">{{ proposal.status === 'pending' ? '确认运维计划' : '运维计划' }}</h2>
+        <h2 :id="titleId" class="operation-dialog-title">{{ canDecide ? '确认运维计划' : '运维计划' }}</h2>
         <strong class="operation-plan-name">{{ proposal.name }}</strong>
         <div class="operation-targets" tabindex="0" aria-label="全部目标主机">
           <span class="operation-targets-label">目标主机</span>
@@ -118,7 +119,7 @@ watch(() => props.proposal.status, (value) => { if (value !== 'pending') close()
       <div class="operation-footer">
         <p class="operation-risk">失败或结果未知时停止后续执行，不自动重试。<br>中止或断连不代表回滚，远端命令可能已执行。</p>
         <div class="ai-proposal-actions operation-dialog-actions">
-          <template v-if="proposal.status === 'pending'">
+          <template v-if="canDecide">
             <ElButton :disabled="busy" @click="decide(false)">拒绝</ElButton>
             <ElButton type="primary" :disabled="busy || !proposal.hosts.length || !proposal.commands.length" @click="decide(true)">确认并执行</ElButton>
           </template>

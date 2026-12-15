@@ -9,7 +9,7 @@ import InspectionAnalysisGroup from '@/components/InspectionAnalysisGroup.vue'
 import { analysisHostLabel, analysisSeverityLabel as severityLabel, analysisState, analysisStatusLabel as statusLabel, groupAnalysisProblems, issueDiagnosticGroups } from '@/components/inspectionAnalysisDisplay'
 import type { AnalysisEvidence, AnalysisIssue, AnalysisResponse, RunStatus } from '@/types/inspections'
 
-const props = defineProps<{ taskId: string; taskStatus: RunStatus }>()
+const props = defineProps<{ taskId: string; taskStatus: RunStatus; readOnly?: boolean }>()
 const emit = defineEmits<{
   activity: []
   analysisChange: [response: AnalysisResponse | null]
@@ -79,7 +79,7 @@ function refresh() {
 }
 
 async function generate() {
-  if (!loaded.value || !response.value?.can_generate || isActiveRun(props.taskStatus) || response.value.status === 'queued' || response.value.status === 'running' || generating.value || loading.value) return
+  if (props.readOnly || !loaded.value || !response.value?.can_generate || isActiveRun(props.taskStatus) || response.value.status === 'queued' || response.value.status === 'running' || generating.value || loading.value) return
   clearTimeout(timer)
   request++
   const currentSession = session
@@ -193,7 +193,7 @@ onUnmounted(() => {
     </div>
     <div class="inspection-analysis-toolbar">
       <div class="inspection-analysis-actions">
-        <ElButton type="primary" :loading="generating" :disabled="!loaded || !response?.can_generate || isActiveRun(taskStatus) || response?.status === 'queued' || response?.status === 'running' || loading" @click="generate">{{ report ? '重新生成' : '生成 AI 汇报' }}</ElButton>
+        <ElButton v-if="!readOnly" type="primary" :loading="generating" :disabled="!loaded || !response?.can_generate || isActiveRun(taskStatus) || response?.status === 'queued' || response?.status === 'running' || loading" @click="generate">{{ report ? '重新生成' : '生成 AI 汇报' }}</ElButton>
         <ElButton v-if="loaded && report" @click="exportText">导出汇报</ElButton>
       </div>
       <ElButton :loading="loading" :disabled="generating" @click="refresh">刷新</ElButton>

@@ -275,12 +275,19 @@ class ChatManager:
                 operation.cancel.set()
                 self.busy.pop(session_id)
 
-    def _ensure_idle(self, session_id: str, *, proposal_id: str | None = None, reservation: bool = False) -> None:
+    def ensure_not_busy(self, session_id: str) -> None:
+        """调用方持有 guard，检查登记和处理中的请求，不占用执行名额。"""
+        self._expire_reservations()
         if self.ensure_agent_available is not None:
             self.ensure_agent_available()
         if session_id in self.busy:
             raise HTTPException(409, "会话正在处理请求")
+
+    def _ensure_idle(self, session_id: str, *, proposal_id: str | None = None, reservation: bool = False) -> None:
+        self.ensure_not_busy(session_id)
         with self.sessions() as session:
+            if reservation:
+                repository.require_session(session, session_id, writable=True)
             self._ensure_no_agent_task(session_id, proposal_id=proposal_id, reservation=reservation, session=session)
             active_sessions = ai_tasks.occupied_sessions(session, include_interrupted=False)
         if session_id not in active_sessions and len(self.busy.keys() | active_sessions) >= MAX_CHAT_OPERATIONS:
@@ -305,7 +312,6 @@ class ChatManager:
 
     def reserve(self, session_id: str) -> str:
         with self.guard:
-            self._expire_reservations()
             self._ensure_idle(session_id, reservation=True)
             # 登记先于实际提交；停止移除登记后，晚到提交不能重新启动执行。
             operation_id = uuid4().hex
@@ -316,8 +322,8 @@ class ChatManager:
     def acquire(self, session_id: str, operation_id: str | None = None, *,
                 proposal_id: str | None = None) -> threading.Event:
         with self.guard:
-            self._expire_reservations()
             if operation_id is not None:
+                self._expire_reservations()
                 if self.ensure_agent_available is not None:
                     self.ensure_agent_available()
                 self._ensure_no_agent_task(session_id, proposal_id=proposal_id)
@@ -656,9 +662,7 @@ class ChatManager:
 
     def regeneration_source(self, session: Session, session_id: str, message_id: int,
                             expected_updated_at: datetime) -> tuple[AISession, AIMessage, AIConnection]:
-        conversation = repository.get_session(session, session_id)
-        if conversation is None:
-            raise HTTPException(404, "会话不存在")
+        conversation = repository.require_session(session, session_id, writable=True)
         target = session.get(AIMessage, message_id)
         if target is None or target.session_id != conversation.id:
             raise HTTPException(404, "消息不存在")
@@ -669,9 +673,7 @@ class ChatManager:
             updated_at = updated_at.replace(tzinfo=timezone.utc)
         if updated_at.astimezone(timezone.utc) != expected_updated_at.astimezone(timezone.utc):
             raise HTTPException(409, "会话已变更，请刷新后重试")
-        if session.scalar(select(AIMessage.id).where(
-            AIMessage.session_id == conversation.id, AIMessage.in_flight.is_(True)).limit(1)) is not None:
-            raise HTTPException(409, "会话存在尚未结束的消息")
+        repository.ensure_messages_idle(session, conversation.id)
         record = repository.connection(session, conversation.connection_id)
         if record is None or conversation.connection_version != record.config_version:
             raise HTTPException(409, "模型连接已修改，请新建会话")
@@ -698,9 +700,7 @@ class ChatManager:
             task = session.get(AIAgentTask, task_id)
             if task is None or task.status != "running" or task.owner_generation != generation:
                 raise HTTPException(409, "任务执行段已失效")
-            conversation = repository.get_session(session, task.session_id)
-            if conversation is None:
-                raise HTTPException(404, "会话不存在")
+            conversation = repository.require_session(session, task.session_id, writable=True)
             trigger = session.get(AIMessage, task.trigger_message_id)
             if trigger is None or trigger.session_id != conversation.id:
                 raise HTTPException(409, "任务起点消息不存在")
@@ -1051,9 +1051,7 @@ class ChatManager:
                 message_id, expected_updated_at = regeneration
                 conversation, user, record = self.regeneration_source(session, session_id, message_id, expected_updated_at)
             else:
-                conversation = repository.get_session(session, session_id)
-                if conversation is None:
-                    raise HTTPException(404, "会话不存在")
+                conversation = repository.require_session(session, session_id, writable=True)
                 record = repository.connection(session, conversation.connection_id)
                 if record is None or conversation.connection_version != record.config_version:
                     raise HTTPException(409, "模型连接已修改，请新建会话")
@@ -1224,7 +1222,7 @@ class ChatManager:
                         raise ProviderError("请求已取消或超时")
                     session.commit()
                     return detail
-                conversation = repository.get_session(session, session_id)
+                conversation = repository.require_session(session, session_id, writable=True)
                 current = repository.connection(session, conversation.connection_id)
                 if current.config_version != conversation.connection_version:
                     raise HTTPException(409, "模型连接已修改，请新建会话")

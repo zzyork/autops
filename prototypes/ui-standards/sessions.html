@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 对话 · 会话管理原型</title>
+<link rel="stylesheet" href="../../frontend/src/styles/main.css">
+<style>
+body { display:grid; grid-template-columns:260px minmax(0,1fr); gap:16px; padding:16px; height:100dvh; line-height:var(--ui-line-height-base) }
+aside,main,dialog,.actions { background:var(--ui-surface); color:var(--ui-text); border:1px solid var(--ui-border); border-radius:8px; min-height:0 }
+aside { display:flex; flex-direction:column; padding:8px }
+main,#scroll,dialog { overflow:auto; overscroll-behavior:contain }
+main,dialog { padding:24px; overflow-wrap:anywhere }
+header,footer,.row,button,.entry { display:flex; align-items:center }
+header { justify-content:space-between; gap:12px; margin-bottom:16px }
+aside header { padding:8px; margin:0 0 4px }
+button,input { min-height:32px; padding:0 8px; border-radius:4px; color:inherit; background:transparent; border:0 }
+button { cursor:pointer; gap:8px; min-width:0; touch-action:manipulation }
+button:hover,.row:is(:hover,:has(:focus-visible),:has(:popover-open)) { background:var(--ui-row-hover) }
+button:disabled { cursor:not-allowed; color:var(--ui-disabled-text); background:var(--ui-disabled-bg) }
+.primary,.danger { background:var(--ui-primary); color:var(--ui-on-primary); padding:0 14px; white-space:nowrap }
+.primary:hover { background:var(--ui-primary-hover) }
+.primary:focus-visible,.danger:focus-visible { outline-color:var(--ui-on-primary) }
+.danger,.danger:hover { background:var(--ui-danger) }
+.remove { color:var(--ui-danger) }
+.remove:hover { background:var(--ui-danger-soft) }
+svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.pin { transform:rotate(40deg) }
+.pinned { color:var(--ui-primary) }
+.pinned svg { fill:currentColor }
+#scroll { flex:1 }
+.row { min-height:36px; border-radius:8px; position:relative }
+.row.current { background:var(--ui-primary-soft); color:var(--ui-primary) }
+.title { display:block; flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; height:36px }
+.row .title:hover { background:transparent }
+.tools { display:flex; position:absolute; right:0; opacity:0; pointer-events:none }
+.row:is(:hover,:has(:focus-visible),:has(:popover-open)) .tools { position:static; opacity:1; pointer-events:auto }
+.tools button:hover { background:var(--ui-surface) }
+#expand,small,time,.actions p { color:var(--ui-text-muted); font-size:var(--ui-font-size-small) }
+[hidden] { display:none }
+#library { border-top:1px solid var(--ui-border); padding:8px 0 0; margin-top:8px }
+#library button,.actions button { width:100%; min-height:36px; border-radius:6px }
+#library svg:last-child { margin-left:auto }
+.actions { margin:0; padding:8px; width:180px; box-shadow:0 4px 20px var(--ui-border) }
+.actions p { margin:4px 8px }
+.actions .remove { border-top:1px solid var(--ui-border); margin-top:4px }
+input { width:100%; background:var(--ui-surface); border:1px solid var(--ui-control-border) }
+dialog { width:var(--ui-dialog-width); max-height:80dvh }
+dialog::backdrop { background:var(--ui-overlay) }
+#confirm { width:var(--ui-confirm-width) }
+footer { justify-content:flex-end; gap:8px; margin-top:16px }
+.entry { border-bottom:1px solid var(--ui-border); min-height:44px; gap:4px }
+time { font-variant-numeric:tabular-nums; margin-right:8px }
+#results { margin-top:16px }
+#messages { max-width:760px; margin:32px auto }
+#messages p { padding:12px 16px; border-radius:8px; background:var(--ui-ai-soft); width:fit-content }
+#messages p:first-child { margin-left:auto; background:var(--ui-primary-soft) }
+#messages b { display:block; color:var(--ui-ai); margin-bottom:4px }
+#messages p:first-child b { color:var(--ui-primary) }
+</style>
+<aside aria-label="会话">
+  <header><h2>会话</h2><button id="newChat" class="primary">新建对话</button></header>
+  <div id="scroll"><div id="list"></div><button id="expand" aria-controls="list"></button></div>
+  <div id="library"><button id="openArchive">已归档会话</button></div>
+</aside>
+<main aria-labelledby="heading">
+  <header><h1 id="heading"></h1><button id="resume" class="primary">取消归档</button></header>
+  <small id="status" role="status"></small><div id="messages"></div>
+</main>
+<dialog id="archive" aria-labelledby="caption">
+  <header><h2 id="caption">已归档会话</h2><button id="closeArchive" aria-label="关闭" title="关闭"></button></header>
+  <input id="search" type="search" name="search" aria-label="搜索会话名称" placeholder="搜索会话名称…" autocomplete="off" autofocus>
+  <div id="results"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="question" aria-describedby="warning">
+  <h2 id="question">删除会话</h2><p id="warning"></p>
+  <footer><button id="cancel" autofocus>取消</button><button class="danger" id="erase">删除</button></footer>
+</dialog>
+<script type="module">
+// Lucide, https://github.com/lucide-icons/lucide (ISC / MIT notices below).
+const paths = {
+  pin:'M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+  more:'M4 12h.01M12 12h.01M20 12h.01',
+  archive:'M3 3h18v5H3z M5 8v13h14V8 M10 12h4',
+  pencil:'M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z M15 5l4 4',
+  trash:'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6',
+  restore:'M3 11l5-5M3 11l5 5M3 11h12a6 6 0 0 1 0 12', right:'m9 18 6-6-6-6', close:'M18 6 6 18M6 6l12 12'
+}
+function icon(name) {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('aria-hidden','true')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.classList.add(name)
+  const path=document.createElementNS(svg.namespaceURI,'path')
+  path.setAttribute('d',paths[name])
+  if(name==='more') path.setAttribute('stroke-width','3')
+  svg.append(path)
+  return svg
+}
+const $=id=>document.getElementById(id)
+function button(label,run,symbol,compact=false) {
+  const b=document.createElement('button')
+  if(symbol) b.append(icon(symbol))
+  if(compact) { b.title=label; b.setAttribute('aria-label',label) }
+  else b.append(label)
+  if(symbol==='trash') b.className='remove'
+  b.onclick=run
+  return b
+}
+const sessions=['三化政务12月巡检','联系服务企业平台12月巡检','煜青华为云12月巡检','煜青贵阳服务器12月巡检','完成公服集团对外APP12月巡检','完成高县中医院12月巡检','完成高县政务大厅12月巡检','完成高县人民医院12月巡检','成都服务器巡检','服务器运行状态分析','月度容量趋势','日志增长分析','报表服务巡检','巡检结果汇总','三化政务11月巡检','成都服务器11月巡检','历史容量分析'].map((title,id)=>({
+  id,title,pin:0,archived:id>=14?Date.now()-(id-13)*86400000:null,
+  request:`请汇总「${title}」的情况。`,
+  state:id===1?'任务执行中':id===2?'等待确认':'',
+  reply:['已检查 12 台服务器，11 台运行正常。报表服务器的数据盘使用率为 86%，建议优先核对日志增长情况。','正在汇总巡检结果。','已整理巡检计划，等待确认。'][id] ?? `共检查 ${id+4} 台服务器，未发现异常。`
+}))
+let current=sessions[0],expanded=false,pinOrder=0
+const archive=$('archive'),confirmBox=$('confirm'),list=$('list'),search=$('search')
+function select(s) {
+  current=s
+  $('heading').textContent=s?s.title:'新对话'
+  $('status').textContent=s?.archived?'已归档 · 只读':s?.state ?? ''
+  $('resume').hidden=!s?.archived
+  $('messages').replaceChildren()
+  if(s) for(const [role,text] of [['你',s.request],['AI 助手',s.reply]]) {
+    const p=document.createElement('p'),b=document.createElement('b')
+    b.textContent=role
+    p.append(b,text)
+    $('messages').append(p)
+  }
+  for(const row of list.children) {
+    const active=row.id===`row-${s?.id}`
+    row.classList.toggle('current',active)
+    row.firstElementChild.setAttribute('aria-current',String(active))
+  }
+}
+function ordinary() {
+  return sessions.filter(s=>!s.archived).sort((a,b)=>b.pin-a.pin)
+}
+function render(focusId) {
+  const items=ordinary()
+  if(items.length<=10) expanded=false
+  list.replaceChildren(...(expanded?items:items.slice(0,10)).map(sessionRow))
+  if(!items.length) list.textContent='暂无会话'
+  $('expand').hidden=items.length<=10
+  $('expand').textContent=expanded?'收起':'展开显示'
+  $('expand').setAttribute('aria-expanded',String(expanded))
+  select(current)
+  if(focusId!==undefined) ($(`row-${focusId}`)?.firstElementChild ?? list.querySelector('button') ?? $('newChat')).focus()
+}
+function rename(s,row) {
+  const input=document.createElement('input')
+  input.value=s.title
+  input.maxLength=100
+  input.name='title'
+  input.autocomplete='off'
+  input.setAttribute('aria-label','会话名称')
+  input.onkeydown=e=>{
+    if(e.isComposing || !['Escape','Enter'].includes(e.key)) return
+    if(e.key==='Enter') {
+      if(!input.value.trim()) { input.setCustomValidity('请输入会话名称'); input.reportValidity(); return }
+      s.title=input.value.trim()
+    }
+    input.onblur=null
+    render(s.id)
+  }
+  input.oninput=()=>input.setCustomValidity('')
+  input.onblur=()=>row.replaceWith(sessionRow(s))
+  row.replaceChildren(input)
+  input.select()
+}
+function sessionRow(s) {
+  const row=document.createElement('div'),tools=document.createElement('div'),menu=document.createElement('div')
+  row.id=`row-${s.id}`
+  row.className=s===current?'row current':'row'
+  const title=button(s.title,()=>select(s))
+  title.className='title'
+  title.title=s.title
+  title.setAttribute('aria-current',String(s===current))
+  if(s.pin) title.setAttribute('aria-label',`已置顶，${s.title}`)
+  const pinLabel=s.pin?'取消置顶':'置顶'
+  function pin() { s.pin=s.pin?0:++pinOrder; render(s.id) }
+  const quick=button(pinLabel,pin,'pin',true)
+  if(s.pin) quick.className='pinned'
+  const more=button('更多操作',null,'more',true)
+  tools.className='tools'
+  tools.append(quick,more)
+  menu.popover='auto'
+  menu.className='actions'
+  more.popoverTargetElement=menu
+  menu.onbeforetoggle=e=>{
+    if(e.newState!=='open') return
+    const pos=more.getBoundingClientRect()
+    menu.style.left=`${Math.min(pos.left,innerWidth-188)}px`
+    menu.style.top=`${Math.max(8,Math.min(pos.bottom,innerHeight-230))}px`
+  }
+  const edit=button('重命名',()=>{menu.hidePopover();rename(s,row)},'pencil')
+  const store=button('归档',()=>{
+    s.archived=Date.now()
+    s.pin=0
+    if(s===current) current=null
+    render(s.id)
+  },'archive')
+  const remove=button('删除',()=>{menu.hidePopover();askDelete(s)},'trash')
+  menu.append(button(pinLabel,pin,'pin'),edit,store,remove)
+  if(s.state) {
+    store.disabled=remove.disabled=true
+    const info=document.createElement('p')
+    info.textContent=s.state
+    menu.prepend(info)
+  }
+  row.append(title,tools,menu)
+  return row
+}
+function askDelete(s) {
+  $('warning').textContent=`确定永久删除“${s.title}”及其对话历史、运维计划和执行结果吗？已创建的巡检任务会保留。`
+  $('erase').onclick=()=>{
+    confirmBox.close()
+    sessions.splice(sessions.indexOf(s),1)
+    if(current===s) current=null
+    render(s.archived?undefined:s.id)
+    if(archive.open) { results();search.focus() }
+  }
+  confirmBox.showModal()
+}
+function restore(s) {
+  s.archived=null
+  if(archive.open) archive.close()
+  current=s
+  if(ordinary().indexOf(s)>=10) expanded=true
+  render(s.id)
+}
+function results() {
+  const matches=sessions.filter(s=>s.archived && s.title.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>b.archived-a.archived)
+  $('results').replaceChildren(...matches.map(s=>{
+    const entry=document.createElement('div'),date=document.createElement('time')
+    entry.className='entry'
+    date.textContent=new Date(s.archived).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
+    date.title='归档时间'
+    const view=button(s.title,()=>{archive.close();select(s);$('resume').focus()})
+    view.className='title'
+    view.title=s.title
+    entry.append(view,date,button('取消归档',()=>restore(s),'restore',true),button('删除',()=>askDelete(s),'trash',true))
+    return entry
+  }))
+  if(!matches.length) $('results').textContent=search.value.trim()?'没有匹配的会话':'暂无已归档会话'
+}
+$('newChat').onclick=()=>select(null)
+$('expand').onclick=()=>{expanded=!expanded;render()}
+$('openArchive').prepend(icon('archive'))
+$('openArchive').append(icon('right'))
+$('openArchive').onclick=()=>{ search.value='';results();archive.showModal() }
+$('closeArchive').append(icon('close'))
+$('closeArchive').onclick=()=>archive.close()
+$('cancel').onclick=()=>confirmBox.close()
+$('resume').onclick=()=>restore(current)
+search.oninput=results
+render()
+</script>
+<!--
+ISC License (Lucide)
+Copyright (c) 2026 Lucide Icons and Contributors
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+MIT License (Feather-derived icons)
+Copyright (c) 2013-present Cole Bemis
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+</html>

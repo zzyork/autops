@@ -13,7 +13,7 @@ import type { AnalysisResponse, TaskDetail } from '@/types/inspections'
 import type { ExecutionState } from '@/types/executionStatus'
 import '@/styles/inspections.css'
 
-const props = defineProps<{ taskId: string }>()
+const props = defineProps<{ taskId: string; readOnly?: boolean }>()
 const emit = defineEmits<{
   activity: []
   reportToggle: [expanded: boolean]
@@ -112,12 +112,12 @@ async function load() {
     task.value = result
     loaded.value = true
     if (wasSSHOperationStarted(result.id) || isActiveRun(result.status)) observedRunning = true
-    if (observedRunning) {
+    if (observedRunning && !props.readOnly) {
       for (const host of result.hosts) {
         if (host.failure_code !== 'host_key_required' || promptedHosts.has(host.id)) continue
         promptedHosts.add(host.id)
         void ensureSSHIdentities([{ target_type: 'host', target_id: host.host_id }], {
-          isCurrent: () => active && props.taskId === result.id,
+          isCurrent: () => active && !props.readOnly && props.taskId === result.id,
         }).catch((error: unknown) => {
           if (active && props.taskId === result.id) showRequestError(error)
         })
@@ -211,6 +211,7 @@ onUnmounted(() => {
           v-if="reportExpanded"
           :task-id="task.id"
           :task-status="task.status"
+          :read-only="readOnly"
           @activity="emit('activity')"
           @analysis-change="updateExpandedAnalysis"
         />

@@ -10,6 +10,7 @@ const props = defineProps<{
   message: Pick<ChatMessage, 'role' | 'content'> & Partial<Pick<ChatMessage, 'id' | 'status'>>
   resultConfirmed?: boolean
   actionsDisabled?: boolean
+  readOnly?: boolean
   retryable?: boolean
   editing?: boolean
   responseProgress?: string
@@ -78,13 +79,13 @@ async function copy(): Promise<void> {
       <ChatMessageActionButton label="复制" :disabled="copyState === 'copying'" @click="copy">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 6V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h2" /></svg>
       </ChatMessageActionButton>
-      <ChatMessageActionButton v-if="message.role === 'user'" ref="editAction" label="编辑" :disabled="actionsDisabled" @click="emit('edit')">
+      <ChatMessageActionButton v-if="!readOnly && message.role === 'user'" ref="editAction" label="编辑" :disabled="actionsDisabled" @click="emit('edit')">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15l-1 5Z" /></svg>
       </ChatMessageActionButton>
-      <ChatMessageActionButton v-if="retryable" label="重试" :disabled="actionsDisabled" @click="emit('retry')">
+      <ChatMessageActionButton v-if="!readOnly && retryable" label="重试" :disabled="actionsDisabled" @click="emit('retry')">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9" /></svg>
       </ChatMessageActionButton>
-      <ChatMessageActionButton label="分支对话" :disabled="actionsDisabled" @click="emit('branch')">
+      <ChatMessageActionButton v-if="!readOnly" label="分支对话" :disabled="actionsDisabled" @click="emit('branch')">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7a6 6 0 0 1-6 6H6" /></svg>
       </ChatMessageActionButton>
     </div>

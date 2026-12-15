@@ -1,4 +1,4 @@
-import type { ChatProgressStage, ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary } from '@/types/ai'
+import type { ChatProgressStage, ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary, SessionUpdate } from '@/types/ai'
 import { MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS } from '@/types/ai'
 import { get, HttpError, request, streamRequest } from './http'
 import { assertSSHRequestCurrent, rememberSSHOperation, withSSHIdentities } from './sshIdentity'
@@ -34,10 +34,16 @@ function featureModelsConfig(value: unknown): FeatureModelsConfig {
   return value as unknown as FeatureModelsConfig
 }
 
+function isSessionSummary(value: unknown): value is SessionSummary {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.title === 'string'
+    && typeof value.connection_id === 'number' && typeof value.created_at === 'string'
+    && typeof value.updated_at === 'string' && Number.isFinite(Date.parse(value.updated_at))
+    && [value.pinned_at, value.archived_at].every((date) => date === null
+      || typeof date === 'string' && Number.isFinite(Date.parse(date)))
+}
+
 function isChatSession(value: unknown): value is ChatSession {
-  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string'
-    || typeof value.connection_id !== 'number' || typeof value.created_at !== 'string'
-    || typeof value.updated_at !== 'string' || !Array.isArray(value.messages) || !Array.isArray(value.proposals)
+  if (!isRecord(value) || !isSessionSummary(value) || !Array.isArray(value.messages) || !Array.isArray(value.proposals)
     || !isRecord(value.proposal_message_ids)
     || !Object.values(value.proposal_message_ids).every((messageId) => typeof messageId === 'string')) return false
   return value.messages.every((message: unknown) => isRecord(message) && typeof message.id === 'string'
@@ -82,9 +88,24 @@ export const createConnection = (body: ModelConnectionInput) => request<ModelCon
 export const updateConnection = (id: number, body: ModelConnectionInput) => request<ModelConnection>(connectionPath(id), { method: 'PUT', body })
 export const deleteConnection = (id: number) => request<void>(connectionPath(id), { method: 'DELETE' })
 export const testConnection = (id: number) => request<ModelConnection>(`${connectionPath(id)}/test`, { method: 'POST', timeoutMs: 150000 })
-export const listSessions = () => get<SessionSummary[]>('/ai/sessions')
-export const listSessionsPage = (page: number, pageSize: number) => get<PageResponse<SessionSummary>>(`/ai/sessions?page=${page}&page_size=${pageSize}`)
-export const createSession = () => request<SessionSummary>('/ai/sessions', { method: 'POST' })
+export async function listSessions(signal?: AbortSignal): Promise<SessionSummary[]> {
+  const result = await request<unknown>('/ai/sessions/management', { signal })
+  if (!Array.isArray(result) || !result.every(isSessionSummary)) throw new HttpError()
+  return result
+}
+export async function createSession(): Promise<SessionSummary> {
+  const result = await request<unknown>('/ai/sessions', { method: 'POST' })
+  if (!isSessionSummary(result)) throw new HttpError()
+  return result
+}
+export async function updateSession(id: string, body: SessionUpdate): Promise<SessionSummary> {
+  const result = await request<unknown>(sessionPath(id), { method: 'PATCH', body })
+  if (!isSessionSummary(result) || result.id !== id
+    || body.title !== undefined && result.title !== body.title
+    || body.pinned !== undefined && (result.pinned_at !== null) !== body.pinned
+    || body.archived !== undefined && ((result.archived_at !== null) !== body.archived || result.pinned_at !== null)) throw new HttpError()
+  return result
+}
 export const getSession = async (id: string, signal?: AbortSignal) => chatSession(await request<unknown>(sessionPath(id), { signal }))
 export const getSessionActivity = async (id: string, signal: AbortSignal) => sessionActivity(await request<unknown>(`${sessionPath(id)}/activity`, { signal }))
 export const stopSession = async (id: string, signal: AbortSignal) => sessionActivity(await request<unknown>(`${sessionPath(id)}/stop`, { method: 'POST', signal }))

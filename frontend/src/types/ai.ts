@@ -36,7 +36,15 @@ export interface SessionSummary {
   connection_id: number
   created_at: string
   updated_at: string
+  pinned_at: string | null
+  archived_at: string | null
 }
+export type ArchivedSession = SessionSummary & { archived_at: string }
+export type SessionUpdate =
+  | { title: string; pinned?: never; archived?: never }
+  | { title?: never; pinned: boolean; archived?: never }
+  | { title?: never; pinned?: never; archived: boolean }
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'

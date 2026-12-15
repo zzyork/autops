@@ -5,6 +5,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial
 from typing import Annotated, Literal
 
@@ -20,10 +21,13 @@ from starlette.background import BackgroundTask
 
 from ...dependencies import Database, commit
 from ....ai_models import AGENT_TASK_ACTIVE, AIAgentTask, AIConnection, AIMessage, AIProposal, AISession
+from ....models import utc_now
 from ....repositories import ai as repository
+from ....repositories.ai import require_session
 from ....schemas.ai import (AgentInputRequest, AgentResumeRequest, AgentTaskInput, AgentTaskSnapshot,
-                             BranchInput, ConnectionInput, ConnectionResponse, DecisionInput, Detail,
-                             FeatureModels, MessageInput, OperationRegistration, RegenerateInput, SessionActivity, Summary)
+                             ArchiveSession, BranchInput, ConnectionInput, ConnectionResponse, DecisionInput, Detail,
+                             FeatureModels, LegacySessionSummary, MessageInput, OperationRegistration, PinSession, RegenerateInput,
+                             RenameSession, SessionActivity, Summary)
 from ....schemas.pagination import DEFAULT_PAGE_SIZE, PageNumber, PageResponse, PageSize
 from ....services.ai_feature_models import (config_guard, feature_connection, load_feature_models,
                                            save_feature_models)
@@ -41,13 +45,6 @@ def require_connection(session: Database, connection_id: int) -> AIConnection:
     if record is None:
         raise HTTPException(404, "模型连接不存在")
     return record
-
-
-def require_session(session: Database, session_id: UUID) -> AISession:
-    conversation = repository.get_session(session, str(session_id))
-    if conversation is None:
-        raise HTTPException(404, "会话不存在")
-    return conversation
 
 
 def ensure_session_work_idle(session_id: str, request: Request, session: Database) -> None:
@@ -135,14 +132,19 @@ def test_connection(connection_id: int, request: Request, session: Database) -> 
     return record
 
 
-@router.get("/sessions", response_model=list[Summary] | PageResponse[Summary])
+@router.get("/sessions/management", response_model=list[Summary])
+def management_sessions(session: Database) -> list[AISession]:
+    return repository.sessions(session, legacy_limit=None)
+
+
+@router.get("/sessions", response_model=list[LegacySessionSummary] | PageResponse[LegacySessionSummary])
 def list_sessions(session: Database, page: PageNumber = None,
-                   page_size: PageSize = DEFAULT_PAGE_SIZE) -> list[AISession] | PageResponse[Summary]:
+                   page_size: PageSize = DEFAULT_PAGE_SIZE) -> list[AISession] | PageResponse[LegacySessionSummary]:
     result = repository.sessions(session, page, page_size)
     if page is None:
         return result
     items, total = result
-    return PageResponse[Summary](items=[Summary.model_validate(item) for item in items], total=total)
+    return PageResponse[LegacySessionSummary](items=[LegacySessionSummary.model_validate(item) for item in items], total=total)
 
 
 @router.post("/sessions", response_model=Summary, status_code=201)
@@ -160,6 +162,33 @@ def read_session(session_id: UUID, request: Request, session: Database) -> AISes
     return require_session(session, session_id)
 
 
+@router.patch("/sessions/{session_id}", response_model=Summary)
+def update_session(session_id: UUID, data: RenameSession | PinSession | ArchiveSession,
+                   request: Request, session: Database) -> Summary:
+    ai = request.app.state.ai
+    archiving = isinstance(data, ArchiveSession) and data.archived
+    # 归档与登记、任务接受共用锁；先检查执行器，再取得数据库写锁。
+    with ai.guard if archiving else nullcontext():
+        if archiving:
+            ai.ensure_not_busy(str(session_id))
+            ensure_session_work_idle(str(session_id), request, session)
+        with session.begin():
+            session.execute(text("BEGIN IMMEDIATE"))
+            conversation = require_session(session, session_id, writable=not isinstance(data, ArchiveSession))
+            if isinstance(data, RenameSession):
+                conversation.title = data.title
+                conversation.title_manual = True
+            elif isinstance(data, PinSession):
+                if data.pinned != (conversation.pinned_at is not None):
+                    conversation.pinned_at = utc_now() if data.pinned else None
+            elif data.archived != (conversation.archived_at is not None):
+                if data.archived:
+                    repository.ensure_archivable(session, conversation.id)
+                    conversation.pinned_at = None
+                conversation.archived_at = utc_now() if data.archived else None
+            return Summary.model_validate(conversation)
+
+
 @router.post("/sessions/{session_id}/messages/{message_id}/branches", response_model=Detail, status_code=201)
 def branch_session(session_id: UUID, message_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
                    data: BranchInput, request: Request, session: Database) -> Detail:
@@ -169,15 +198,13 @@ def branch_session(session_id: UUID, message_id: Annotated[int, Path(gt=0, le=2*
         session.rollback()
         ensure_session_work_idle(str(session_id), request, session)
         session.execute(text("BEGIN IMMEDIATE"))
-        source = require_session(session, session_id)
+        source = require_session(session, session_id, writable=True)
         target = session.get(AIMessage, message_id)
         if target is None or target.session_id != source.id:
             raise HTTPException(404, "消息不存在")
         if target.role not in ("user", "assistant") or (not data.include_message and target.role != "user"):
             raise HTTPException(409, "该消息角色不支持此分支操作")
-        if session.scalar(select(AIMessage.id).where(
-            AIMessage.session_id == source.id, AIMessage.in_flight.is_(True)).limit(1)) is not None:
-            raise HTTPException(409, "会话存在尚未结束的消息")
+        repository.ensure_messages_idle(session, source.id)
         record = require_connection(session, source.connection_id)
         if source.connection_version != record.config_version:
             raise HTTPException(409, "模型连接已修改，请新建会话")
@@ -219,8 +246,6 @@ def read_session_activity(session_id: UUID, request: Request, session: Database)
 
 @router.post("/sessions/{session_id}/stop", response_model=SessionActivity)
 def stop_session(session_id: UUID, request: Request, session: Database) -> SessionActivity:
-    require_session(session, session_id)
-    session.rollback()
     request.app.state.agent_tasks.cancel_session(str(session_id))
     request.app.state.ai.cancel(str(session_id))
     request.app.state.ai_operations.cancel(str(session_id))
@@ -301,14 +326,13 @@ def agent_task_events(agent_task_id: UUID, request: Request,
 
 
 @router.post("/sessions/{session_id}/operations", response_model=OperationRegistration, status_code=201)
-def register_operation(session_id: UUID, request: Request, session: Database) -> OperationRegistration:
-    require_session(session, session_id)
+def register_operation(session_id: UUID, request: Request) -> OperationRegistration:
     return OperationRegistration(operation_id=request.app.state.ai.reserve(str(session_id)))
 
 
 @router.delete("/sessions/{session_id}/operations/{operation_id}", status_code=204)
 def release_operation(session_id: UUID, operation_id: UUID, request: Request, session: Database) -> Response:
-    require_session(session, session_id)
+    require_session(session, session_id, writable=True)
     request.app.state.ai.release_reservation(str(session_id), operation_id.hex)
     return Response(status_code=204)
 
@@ -337,7 +361,7 @@ def send_message(session_id: UUID, data: MessageInput, request: Request, session
     cancelled = ai.acquire(str(session_id), data.operation_id.hex if data.operation_id is not None else None)
     try:
         ensure_session_work_idle(str(session_id), request, session)
-        conversation = require_session(session, session_id)
+        conversation = require_session(session, session_id, writable=True)
         record = require_connection(session, conversation.connection_id)
         if conversation.connection_version != record.config_version:
             raise HTTPException(409, "模型连接已修改，请新建会话")
@@ -459,7 +483,7 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
                 ensure_session_work_idle(str(session_id), request, session)
         session.rollback()
         session.execute(text("BEGIN IMMEDIATE"))
-        conversation = require_session(session, session_id)
+        conversation = require_session(session, session_id, writable=True)
         proposal = session.get(AIProposal, str(proposal_id))
         if proposal is None or proposal.session_id != conversation.id:
             raise HTTPException(404, "计划不存在")

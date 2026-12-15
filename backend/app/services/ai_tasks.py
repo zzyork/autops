@@ -271,8 +271,7 @@ class AgentTaskManager:
             self.ensure_available()
             self.chat._expire_reservations()
             with self._session() as session:
-                if conversations.get_session(session, session_id) is None:
-                    raise HTTPException(404, "会话不存在")
+                conversations.require_session(session, session_id, writable=True)
                 previous = repository.submitted(session, session_id, str(data.request_id), repository.submission_digest(data))
                 if previous is not None:
                     return snapshot(session, previous, worker_active=previous.id in self.active)
@@ -288,9 +287,7 @@ class AgentTaskManager:
                 raise HTTPException(409, "会话关联的巡检或分析仍在运行")
             max_tokens = load_feature_models(self.chat.data_dir).chat_max_tokens
             with self._session(write=True) as session:
-                conversation = conversations.get_session(session, session_id)
-                if conversation is None:
-                    raise HTTPException(404, "会话不存在")
+                conversation = conversations.require_session(session, session_id, writable=True)
                 repository.ensure_session_idle(session, session_id)
                 history_updated_at = conversation.updated_at
                 if data.mode == "regenerate":
@@ -300,15 +297,8 @@ class AgentTaskManager:
                     connection = conversations.connection(session, conversation.connection_id)
                     if connection is None or connection.config_version != conversation.connection_version:
                         raise HTTPException(409, "模型连接已修改，请新建会话")
-                    if session.scalar(select(AIMessage.id).where(
-                            AIMessage.session_id == session_id, AIMessage.in_flight.is_(True)).limit(1)) is not None:
-                        raise HTTPException(409, "会话存在尚未结束的消息")
-                    message = AIMessage(session_id=session_id, role="user", content=data.content,
-                                        status="failed", in_flight=True)
-                    session.add(message)
-                    if conversation.title == "新会话":
-                        conversation.title = data.content[:100]
-                    conversation.updated_at = utc_now()
+                    conversations.ensure_messages_idle(session, session_id)
+                    message = conversations.add_user(session, conversation, data.content, commit=False)
                     session.flush()
                 record = repository.stage_task(session, conversation, data, message, history_updated_at, max_tokens)
                 task_id, result = record.id, snapshot(session, record)
@@ -325,10 +315,9 @@ class AgentTaskManager:
                             worker_active=task_id in self.active)
 
     def list_tasks(self, session_id: str, page: int, page_size: int,
-             request_id: str | None = None) -> PageResponse[AgentTaskSnapshot]:
+              request_id: str | None = None) -> PageResponse[AgentTaskSnapshot]:
         with self.guard, self._session() as session:
-            if conversations.get_session(session, session_id) is None:
-                raise HTTPException(404, "会话不存在")
+            conversations.require_session(session, session_id)
             records, total = repository.session_tasks(session, session_id, page, page_size, request_id)
             return PageResponse[AgentTaskSnapshot](items=[snapshot(
                 session, item, worker_active=item.id in self.active) for item in records], total=total)
@@ -336,8 +325,7 @@ class AgentTaskManager:
     def cancel_session(self, session_id: str) -> None:
         with self.chat.guard, self.guard:
             with self._session(write=True) as session:
-                if conversations.get_session(session, session_id) is None:
-                    raise HTTPException(404, "会话不存在")
+                conversations.require_session(session, session_id, writable=True)
                 record = session.scalar(select(AIAgentTask).where(
                     AIAgentTask.session_id == session_id, AIAgentTask.status.not_in(AGENT_TASK_TERMINAL)))
                 if record is None:
@@ -792,9 +780,9 @@ class AgentTaskManager:
                         or record.checkpoint["unresolved_work_ids"]
                         or (inspection is not None and (inspection.status != "completed" or inspection.failed_hosts))):
                     raise HTTPException(422, "仍有失败、未知或未完成范围，不能标记为已达成")
-            conversation = conversations.get_session(session, record.session_id)
+            conversation = conversations.require_session(session, record.session_id, writable=True)
             connection = conversations.connection(session, record.connection_id)
-            if (conversation is None or connection is None or connection.config_version != record.connection_version
+            if (connection is None or connection.config_version != record.connection_version
                     or conversation.connection_id != record.connection_id
                     or conversation.connection_version != record.connection_version):
                 raise HTTPException(409, "会话模型配置已变更")
@@ -876,6 +864,7 @@ class AgentTaskManager:
         digest = _control_digest(data)
         with self.chat.guard, self.guard, self._session(write=True) as session:
             record = repository.task(session, task_id)
+            conversations.require_session(session, record.session_id, writable=True)
             previous = repository.control_submitted(session, task_id, "inputs", str(data.request_id), digest)
             if previous is not None:
                 return snapshot(session, record, control_action="inputs", control_request_id=str(data.request_id),
@@ -907,6 +896,7 @@ class AgentTaskManager:
         digest = _control_digest(data)
         with self.chat.guard, self.guard, self._session(write=True) as session:
             record = repository.task(session, task_id)
+            conversation = conversations.require_session(session, record.session_id, writable=True)
             previous = repository.control_submitted(session, task_id, "resume", str(data.request_id), digest)
             if previous is not None:
                 return snapshot(session, record, control_action="resume", control_request_id=str(data.request_id),
@@ -918,9 +908,8 @@ class AgentTaskManager:
                     or repository.in_flight_count(session, record.id)):
                 raise HTTPException(409, "任务仍有未收束工作")
             checkpoint = AgentCheckpoint.model_validate(record.checkpoint)
-            conversation = conversations.get_session(session, record.session_id)
             connection = conversations.connection(session, record.connection_id)
-            if (conversation is None or connection is None or connection.config_version != record.connection_version
+            if (connection is None or connection.config_version != record.connection_version
                     or conversation.connection_id != record.connection_id
                     or conversation.connection_version != record.connection_version):
                 raise HTTPException(409, "会话模型配置已变更")
@@ -975,9 +964,7 @@ class AgentTaskManager:
         return result
 
     def _ensure_capacity(self, session: Session, session_id: str) -> None:
-        self.chat._expire_reservations()
-        if session_id in self.chat.busy:
-            raise HTTPException(409, "会话正在处理请求")
+        self.chat.ensure_not_busy(session_id)
         occupied = self.chat.busy.keys() | repository.occupied_sessions(session, include_interrupted=False)
         if session_id not in occupied and len(occupied) >= MAX_CHAT_OPERATIONS:
             raise HTTPException(503, "会话执行器容量已满")

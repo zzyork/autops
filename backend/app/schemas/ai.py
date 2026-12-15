@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .inspections import CheckId
 
@@ -115,7 +115,19 @@ class SessionActivity(BaseModel):
     stopping: bool
 
 
-class Summary(BaseModel):
+class RenameSession(Input):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class PinSession(Input):
+    pinned: bool = Field(strict=True)
+
+
+class ArchiveSession(Input):
+    archived: bool = Field(strict=True)
+
+
+class LegacySessionSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     title: str
@@ -125,8 +137,18 @@ class Summary(BaseModel):
 
     @field_validator("created_at", "updated_at")
     @classmethod
-    def utc(cls, value: datetime) -> datetime:
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    def utc(cls, value: datetime | None) -> datetime | None:
+        return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
+
+class Summary(LegacySessionSummary):
+    pinned_at: datetime | None
+    archived_at: datetime | None
+
+    @field_validator("pinned_at", "archived_at")
+    @classmethod
+    def management_utc(cls, value: datetime | None) -> datetime | None:
+        return cls.utc(value)
 
 
 class Message(BaseModel):
