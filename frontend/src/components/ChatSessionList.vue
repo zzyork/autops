@@ -12,6 +12,7 @@ const props = defineProps<{
   loading: boolean
   failed: boolean
   busy: boolean
+  isGenerating: (id: string) => boolean
   archiveBlock: string
   deleteBlocked: boolean
   change: (id: string, change: SessionUpdate) => Promise<boolean>
@@ -76,7 +77,7 @@ async function renameKey(event: KeyboardEvent, id: string): Promise<void> {
 }
 
 async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive' | 'delete'): Promise<void> {
-  if (disabled.value) return
+  if (disabled.value || props.isGenerating(session.id)) return
   const { id } = session
   menuId.value = null
   if (command === 'rename') {
@@ -103,7 +104,7 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
       <ElButton ref="createButton" type="primary" :disabled="busy" @click="emit('create')">新建对话</ElButton>
     </div>
     <div class="ai-session-scroll" :aria-busy="loading">
-      <p v-if="loading" class="ai-placeholder" role="status">正在读取会话…</p>
+      <p v-if="loading && !sessions.length" class="ai-placeholder" role="status">正在读取会话…</p>
       <p v-else-if="failed" class="ui-load-retry">会话未加载。<ElButton :disabled="busy" @click="emit('refresh')">重试</ElButton></p>
       <p v-else-if="!sessions.length" class="ai-placeholder">暂无会话</p>
       <template v-else>
@@ -125,13 +126,13 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
                   @click="emit('select', session.id)">{{ session.title }}</button>
               </ElTooltip>
               <div class="ai-session-tools">
-                <ChatMessageActionButton :label="session.pinned_at ? '取消置顶' : '置顶'" :disabled="busy" @click="act(session, 'pin')">
+                <ChatMessageActionButton :label="session.pinned_at ? '取消置顶' : '置顶'" :disabled="disabled || isGenerating(session.id)" @click="act(session, 'pin')">
                   <svg class="ai-message-action-icon ai-session-pin" :class="{ pinned: session.pinned_at }" viewBox="0 0 24 24" aria-hidden="true"><path :d="pinPath" /></svg>
                 </ChatMessageActionButton>
-                <ElDropdown trigger="click" placement="bottom-end" :disabled="busy" :persistent="false"
+                <ElDropdown trigger="click" placement="bottom-end" :disabled="disabled || isGenerating(session.id)" :persistent="false"
                   @visible-change="(open: boolean) => { if (open || menuId === session.id) menuId = open ? session.id : null }"
                   @command="act(session, $event)">
-                  <button type="button" class="ai-session-more" :disabled="busy" :aria-label="`更多操作：${session.title}`" title="更多操作">
+                  <button type="button" class="ai-session-more" :disabled="disabled || isGenerating(session.id)" :aria-label="`更多操作：${session.title}`" title="更多操作">
                     <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M4 12h.1M12 12h.1M20 12h.1" /></svg>
                   </button>
                   <template #dropdown>

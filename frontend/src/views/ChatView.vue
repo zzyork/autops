@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { ElButton, ElInput, ElMessageBox } from 'element-plus'
 import ChatMessageItem from '@/components/ChatMessageItem.vue'
 import ChatMessageEditor from '@/components/ChatMessageEditor.vue'
@@ -46,15 +46,25 @@ const detailRefreshing = computed(() => detailLoading.value && detail.value !== 
 const input = ref('')
 const inputError = ref('')
 const inputInvalid = ref(false)
-const streamingText = ref('')
-const streamingReasoning = ref('')
-const streamProgressStage = ref<ChatProgressStage | null>(null)
+type PendingReply = {
+  history: ChatSession
+  content: string
+  sourceId?: string
+  text: string
+  reasoning: string
+  stage: ChatProgressStage | null
+  controller: AbortController
+  registration?: Promise<string>
+  stopped: boolean
+}
+const replies = shallowReactive(new Map<string, PendingReply>())
+const reply = computed(() => selectedId.value ? replies.get(selectedId.value) : undefined)
 const transientReasoningByMessage = ref(new Map<string, string>())
-const sendingContent = ref('')
-const operation = ref<'create' | 'branch' | 'send' | 'decision' | null>(null)
+const foreground = ref<'create' | 'branch' | 'decision' | null>(null)
+const operation = computed(() => reply.value ? 'send' : foreground.value)
 const editingMessage = ref<ChatMessage | null>(null)
 const editDraft = ref('')
-const regeneratingMessageId = ref<string | null>(null)
+const regeneratingMessageId = computed(() => reply.value?.sourceId)
 const regenerationError = ref('')
 const branchError = ref('')
 const decisionError = shallowRef<{ proposalId: string; message: string } | null>(null)
@@ -64,7 +74,8 @@ const operationDialogClosing = shallowRef(false)
 const operationRefreshFailed = shallowRef(false)
 const autoOpenedOperations = new Set<string>()
 const branchOrigin = ref<{ id: string; sourceId: string; sourceTitle: string } | null>(null)
-// 创建分支时保留原会话未发送的草稿，返回原会话后恢复。
+// 离开正在重新生成的会话时，编辑草稿保留到替换成功或用户取消。
+const pendingEdits = new Map<string, { message: ChatMessage; draft: string }>()
 const preservedDrafts = new Map<string, string>()
 const visible = inject(workspaceVisibleKey, ref(true))
 const pageVisible = ref(!document.hidden)
@@ -89,9 +100,9 @@ const newChatConnection = computed(() => {
 })
 const newChatAvailable = computed(() => !!newChatConnection.value)
 const interactionBusy = computed(() => !!operation.value || stopPending.value || managing.value)
-const navigationBusy = computed(() => interactionBusy.value || editingMessage.value !== null)
+const navigationBusy = computed(() => !!foreground.value || stopPending.value || managing.value || (!!editingMessage.value && !reply.value))
 const running = computed(() => operation.value === 'send' || operation.value === 'decision' || stopPending.value || activity.value?.running === true)
-const stopping = computed(() => stopPending.value || stopRequested.value || activity.value?.stopping === true)
+const stopping = computed(() => stopPending.value || reply.value?.stopped || stopRequested.value || activity.value?.stopping === true)
 const messageResultConfirmed = ref(false)
 const sendDisabled = computed(() => archived.value || interactionBusy.value || running.value || (selectedId.value
   ? !detailLoaded.value || activity.value === null || activityFailed.value
@@ -143,7 +154,7 @@ let active = true
 let connectionSequence = 0
 let sessionsController: AbortController | null = null
 let detailSequence = 0
-let streamController: AbortController | null = null
+let branchController: AbortController | null = null
 let decisionController: AbortController | null = null
 let registration: Promise<string> | null = null
 let decisionSubmitted = false
@@ -170,7 +181,7 @@ const progressLabels: Record<ChatProgressStage, string> = {
   read_readonly: '正在读取只读检查结果…',
   read_operation: '正在读取运维执行结果…',
 }
-const streamProgressText = computed(() => streamProgressStage.value ? progressLabels[streamProgressStage.value] : undefined)
+const streamProgressText = computed(() => reply.value?.stage ? progressLabels[reply.value.stage] : undefined)
 
 function updateConversationScroll(): void {
   const element = conversation.value
@@ -321,12 +332,10 @@ async function stop(): Promise<void> {
   activitySequence++
   activityController?.abort()
   activityLoading.value = false
-  if (streamController || decisionController) stopRequested.value = true
-  const pendingRegistration = registration
-  if (decisionController && !decisionSubmitted) {
-    stopRequested.value = true
-    decisionController.abort()
-  }
+  if (reply.value) reply.value.stopped = true
+  if (decisionController) stopRequested.value = true
+  const pendingRegistration = reply.value ? reply.value.registration : registration
+  if (decisionController && !decisionSubmitted) decisionController.abort()
   let accepted = false
   try {
     if (pendingRegistration) {
@@ -363,8 +372,8 @@ watch([selectedId, visible, pageVisible], ([id, isVisible, isPageVisible], [prev
   activityLoading.value = false
   if (id !== previousId) {
     transientReasoningByMessage.value.clear()
-    streamingReasoning.value = ''
-    streamProgressStage.value = null
+    const previous = previousId && replies.get(previousId)
+    if (previous) previous.reasoning = ''
     restoreConversationScroll = false
     scrolledAway.value = false
     decisionError.value = null
@@ -396,7 +405,17 @@ async function loadConnections(): Promise<boolean> {
     return false
   } finally { if (active && current === connectionSequence) connectionsLoading.value = false }
 }
+// 后台回复可能在其他会话的管理操作期间结束，不用写入前的列表覆盖操作结果。
+let refreshAfterManagement = false
+watch(managing, (busy) => {
+  if (!busy && refreshAfterManagement) void loadSessions()
+})
 async function loadSessions(): Promise<void> {
+  if (managing.value) {
+    refreshAfterManagement = true
+    return
+  }
+  refreshAfterManagement = false
   sessionsController?.abort()
   const controller = new AbortController()
   sessionsController = controller
@@ -445,28 +464,54 @@ function pruneTransientReasoning(session: ChatSession): void {
   }
 }
 
-// 只读查看不消费分支前的草稿，等可写详情就绪后再交给输入框。
+// 只读查看不消费草稿，等可写详情就绪后再恢复编辑与输入。
 watch([selectedId, detailLoaded, archived], ([id, loaded, readOnly]) => {
   if (!id || !loaded || readOnly) return
+  const edit = pendingEdits.get(id)
+  if (edit) {
+    editingMessage.value = edit.message
+    editDraft.value = edit.draft
+    pendingEdits.delete(id)
+  }
   const draft = preservedDrafts.get(id)
   if (draft === undefined) return
   input.value = draft
   preservedDrafts.delete(id)
 })
 
+function leaveReply(): void {
+  const id = selectedId.value
+  if (!id || !reply.value) return
+  if (input.value) preservedDrafts.set(id, input.value)
+  if (editingMessage.value) {
+    pendingEdits.set(id, { message: editingMessage.value, draft: editDraft.value })
+    editingMessage.value = null
+    editDraft.value = ''
+  }
+}
+
 function select(id: string) {
   if (navigationBusy.value || selectedId.value === id) return
+  leaveReply()
   selectedId.value = id
-  detail.value = null
   input.value = ''
   inputError.value = ''
   inputInvalid.value = false
   branchError.value = ''
   regenerationError.value = ''
-  void loadDetail(id)
+  // 生成中的服务端历史可能已含当前问题；使用发送前快照，避免与临时消息重复。
+  detail.value = reply.value?.history ?? null
+  if (reply.value) {
+    detailSequence++
+    detailLoaded.value = true
+    detailLoading.value = false
+  } else {
+    void loadDetail(id)
+  }
 }
 function newChat() {
   if (navigationBusy.value) return
+  leaveReply()
   clearConversation()
   void loadSessions()
 }
@@ -474,8 +519,6 @@ function clearConversation(): void {
   selectInitialSession = false
   detailSequence++
   transientReasoningByMessage.value.clear()
-  streamingReasoning.value = ''
-  streamProgressStage.value = null
   selectedId.value = null
   detail.value = null
   detailLoaded.value = false
@@ -504,8 +547,6 @@ function closeEditor(): void {
 
 function activateBranch(session: ChatSession, source: ChatSession): void {
   transientReasoningByMessage.value.clear()
-  streamingReasoning.value = ''
-  streamProgressStage.value = null
   preservedDrafts.set(source.id, input.value)
   detailSequence++
   selectedId.value = session.id
@@ -529,9 +570,9 @@ async function fork(message: ChatMessage): Promise<void> {
   const id = source.id
   branchError.value = ''
   invalidateMessageResult()
-  operation.value = 'branch'
+  foreground.value = 'branch'
   const controller = new AbortController()
-  streamController = controller
+  branchController = controller
   try {
     const session = await createMessageBranch(id, message.id, { include_message: true }, controller.signal)
     if (!active || selectedId.value !== id || controller.signal.aborted) return
@@ -542,9 +583,9 @@ async function fork(message: ChatMessage): Promise<void> {
       showRequestError(error)
     }
   } finally {
-    if (streamController === controller) streamController = null
+    if (branchController === controller) branchController = null
     if (active) {
-      operation.value = null
+      foreground.value = null
       void loadActivity()
     }
   }
@@ -602,67 +643,71 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   inputInvalid.value = false
   branchError.value = ''
   regenerationError.value = ''
-  regeneratingMessageId.value = sourceMessage?.id ?? null
   restoreConversationScroll = false
   scrolledAway.value = false
   invalidateMessageResult()
-  operation.value = 'send'
-  if (!selectedId.value) operation.value = 'create'
-  sendingContent.value = content
-  streamingText.value = ''
-  streamingReasoning.value = ''
-  streamProgressStage.value = null
-  stopRequested.value = false
-  let id = selectedId.value
-  const controller = new AbortController()
-  streamController = controller
-  try {
-    if (!id) {
-      if (!await loadConnections() || !active || controller.signal.aborted) return
+  if (!selectedId.value) {
+    foreground.value = 'create'
+    try {
+      if (!await loadConnections() || !active) return
       if (!newChatAvailable.value) {
         inputError.value = featureModels.value?.chat_connection_id === null ? '尚未指定主模型。' : '指定的对话模型连接不存在，请重新配置。'
         return
       }
       const summary = await createSession()
-      if (!active || controller.signal.aborted) return
-      id = summary.id
-      selectedId.value = id
+      if (!active) return
+      selectedId.value = summary.id
       detail.value = { ...summary, messages: [], proposals: [], proposal_message_ids: {} }
       detailLoaded.value = true
       selectInitialSession = false
       void loadSessions()
+    } catch (error) {
+      showRequestError(error)
+      return
+    } finally {
+      foreground.value = null
     }
-    operation.value = 'send'
-    const sessionId = id
-    const isCurrentReply = () => active && selectedId.value === sessionId && !controller.signal.aborted && !stopRequested.value
-    const onToken = (text: string): void => {
-      if (isCurrentReply()) streamingText.value += text
-    }
-    const onReasoning = (text: string): void => {
-      if (isCurrentReply()) streamingReasoning.value += text
-    }
-    const onProgress = (stage: ChatProgressStage): void => {
-      if (isCurrentReply()) streamProgressStage.value = stage
-    }
-    const callbacks = { onToken, onReasoning, onProgress }
-    const session = await withRegisteredOperation(sessionId, (operationId) => {
-      if (!sourceMessage) input.value = ''
+  }
+  const history = detail.value
+  if (!history) return
+  const id = history.id
+  const controller = new AbortController()
+  const pending = shallowReactive<PendingReply>({
+    history, content, sourceId: sourceMessage?.id, controller,
+    text: '', reasoning: '', stage: null, stopped: false,
+  })
+  replies.set(id, pending)
+  // 切换只改变展示目标，不能让登记失效或把回调写入新会话。
+  const isCurrent = () => active && replies.get(id) === pending && !pending.stopped
+  const callbacks = {
+    onToken(text: string) { if (isCurrent()) pending.text += text },
+    onReasoning(text: string) { if (isCurrent() && selectedId.value === id) pending.reasoning += text },
+    onProgress(stage: ChatProgressStage) { if (isCurrent()) pending.stage = stage },
+  }
+  try {
+    const session = await withRegisteredOperation(id, (operationId) => {
+      if (!sourceMessage) {
+        if (selectedId.value === id) input.value = ''
+        else preservedDrafts.delete(id)
+      }
       return sourceMessage && source
-        ? regenerateMessage(sessionId, sourceMessage.id, {
+        ? regenerateMessage(id, sourceMessage.id, {
           content, expected_updated_at: source.updated_at, operation_id: operationId,
         }, controller.signal, callbacks)
-        : sendMessage(sessionId, content, controller.signal, callbacks, operationId)
+        : sendMessage(id, content, controller.signal, callbacks, operationId)
     }, {
-      signal: controller.signal,
-      isCurrent: () => active && selectedId.value === sessionId && !stopRequested.value,
-      onRegister: (pending) => { registration = pending },
+      signal: controller.signal, isCurrent,
+      onRegister: (registration) => { pending.registration = registration },
     })
-    if (!active || selectedId.value !== id || controller.signal.aborted) return
+    if (!active || controller.signal.aborted) return
+    pendingEdits.delete(id)
+    void loadSessions()
+    if (selectedId.value !== id) return
     const completedAssistant = [...session.messages].reverse().find((message) =>
       message.role === 'assistant' && !previousAssistantMessageIds.has(message.id))
     pruneTransientReasoning(session)
-    if (streamingReasoning.value && completedAssistant) {
-      transientReasoningByMessage.value.set(completedAssistant.id, streamingReasoning.value)
+    if (pending.reasoning && completedAssistant) {
+      transientReasoningByMessage.value.set(completedAssistant.id, pending.reasoning)
     }
     detail.value = session
     if (sourceMessage) {
@@ -670,32 +715,22 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
       editDraft.value = ''
       composerFocusId.value = id
     }
-    void loadSessions()
   } catch (error) {
     showRequestError(error)
-    if (!(error instanceof RequestCancelledError) && active && selectedId.value === id && !controller.signal.aborted && !stopRequested.value && !stopPending.value) {
-      if (sourceMessage) {
-        regenerationError.value = '本次重新生成结果未确认，请刷新对话核对后再操作。'
-      } else {
-        input.value = sendingContent.value
-      }
-      if (id && await loadDetail(id, false)) void loadSessions()
+    if (error instanceof RequestCancelledError || !isCurrent()) return
+    if (selectedId.value !== id) {
+      if (!sourceMessage) preservedDrafts.set(id, content)
+      return
     }
+    if (sourceMessage) regenerationError.value = '本次重新生成结果未确认，请刷新对话核对后再操作。'
+    else input.value = content
+    void loadDetail(id, false).then((loaded) => { if (loaded) void loadSessions() })
   } finally {
-    const stopped = stopRequested.value || controller.signal.aborted
-    if (active) {
-      sendingContent.value = ''
-      streamingText.value = ''
-      streamingReasoning.value = ''
-      streamProgressStage.value = null
-      regeneratingMessageId.value = null
+    replies.delete(id)
+    if (active && selectedId.value === id) {
       invalidateMessageResult()
-      operation.value = null
-      stopRequested.value = false
+      if (!activityFailed.value) void loadActivity(pending.stopped)
     }
-    if (streamController === controller) streamController = null
-    registration = null
-    if (active && selectedId.value === id && !activityFailed.value) void loadActivity(stopped)
   }
 }
 async function decide(proposalId: string, approve: boolean) {
@@ -710,7 +745,7 @@ async function decide(proposalId: string, approve: boolean) {
   activityController?.abort()
   activityLoading.value = false
   invalidateMessageResult()
-  operation.value = 'decision'
+  foreground.value = 'decision'
   const controller = new AbortController()
   decisionController = controller
   decisionSubmitted = false
@@ -742,7 +777,7 @@ async function decide(proposalId: string, approve: boolean) {
     const stopped = stopRequested.value || controller.signal.aborted
     if (active) {
       invalidateMessageResult()
-      operation.value = null
+      foreground.value = null
       decidingKind.value = null
       stopRequested.value = false
       if (!activityFailed.value) void loadActivity(stopped)
@@ -753,7 +788,7 @@ async function decide(proposalId: string, approve: boolean) {
   }
 }
 async function changeSession(id: string, change: SessionUpdate): Promise<boolean> {
-  if (navigationBusy.value || sessionsLoading.value || sessionsFailed.value) return false
+  if (navigationBusy.value || replies.has(id) || sessionsLoading.value || sessionsFailed.value) return false
   if (change.archived && id === selectedId.value && archiveBlock.value) return false
   managing.value = true
   try {
@@ -797,7 +832,7 @@ async function restoreCurrent(): Promise<void> {
 }
 
 async function remove(session: SessionSummary): Promise<void> {
-  if (navigationBusy.value || sessionsLoading.value || sessionsFailed.value) return
+  if (navigationBusy.value || replies.has(session.id) || sessionsLoading.value || sessionsFailed.value) return
   if (selectedId.value === session.id && hasRunningOperation.value) return
   managing.value = true
   try {
@@ -810,6 +845,7 @@ async function remove(session: SessionSummary): Promise<void> {
     if (!active) return
     sessions.value = sessions.value.filter((item) => item.id !== session.id)
     preservedDrafts.delete(session.id)
+    pendingEdits.delete(session.id)
     if (branchOrigin.value?.sourceId === session.id || branchOrigin.value?.id === session.id) branchOrigin.value = null
     if (selectedId.value === session.id) clearConversation()
   } catch (error) {
@@ -857,7 +893,8 @@ onUnmounted(() => {
   connectionSequence++
   sessionsController?.abort()
   detailSequence++
-  streamController?.abort()
+  branchController?.abort()
+  for (const pending of replies.values()) pending.controller.abort()
   decisionController?.abort()
   activitySequence++
   clearTimeout(activityTimer)
@@ -872,7 +909,7 @@ onUnmounted(() => {
     <main class="console-main ai-main">
       <div class="ai-workspace">
         <ChatSessionList ref="sessionList" :sessions="ordinarySessions" :selected-id="selectedId"
-          :loading="sessionsLoading" :failed="sessionsFailed" :busy="navigationBusy" :archive-block="archiveBlock" :delete-blocked="hasRunningOperation"
+          :loading="sessionsLoading" :failed="sessionsFailed" :busy="navigationBusy" :is-generating="id => replies.has(id)" :archive-block="archiveBlock" :delete-blocked="hasRunningOperation"
           :change="changeSession" :remove="remove" @select="select" @create="newChat" @refresh="loadSessions" @archive="archiveOpen = true" />
         <ChatArchiveDialog v-model="archiveOpen" :sessions="archivedSessions" :busy="navigationBusy"
           :restore="id => changeSession(id, { archived: false })" :remove="remove" @view="viewArchive"
@@ -923,10 +960,12 @@ onUnmounted(() => {
                     />
                   </template>
                 </ChatMessageItem>
-                <ChatMessageItem v-if="operation === 'send'" :message="{ role: 'user', content: sendingContent.trim() }" />
-                <ChatMessageItem v-if="operation === 'send' && (streamingText || streamingReasoning || streamProgressText)"
-                  :message="{ role: 'assistant', content: streamingText }"
-                  :response-progress="streamProgressText" :reasoning-content="streamingReasoning" :reasoning-streaming="true" />
+                <template v-if="reply" :key="reply.history.id">
+                  <ChatMessageItem :message="{ role: 'user', content: reply.content.trim() }" />
+                  <ChatMessageItem v-if="reply.text || reply.reasoning || streamProgressText"
+                    :message="{ role: 'assistant', content: reply.text }"
+                    :response-progress="streamProgressText" :reasoning-content="reply.reasoning" :reasoning-streaming="true" />
+                </template>
                 <template v-for="proposal in displayedProposals" :key="proposal.id">
                   <ChatOperationCard v-if="proposal.kind === 'operation'" :proposal="proposal" :busy="proposalBusy" :read-only="archived"
                     :open="operationDialogId === proposal.id" :visible="visible && pageVisible"
