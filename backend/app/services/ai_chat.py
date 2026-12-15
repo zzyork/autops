@@ -34,6 +34,7 @@ from .inspection_checks import CHECK_TITLES
 from .ssh_assets import asset_snapshot
 
 
+ASSET_TOOLS = {"execute_readonly", "prepare_operation", "prepare_inspection"}
 TOOLS = [
     {"name": "query_assets", "description": "按分组或主机名称查询资产，返回主机名、局域网 IP、连接地址及工具所需的 ID 和版本；模糊分组匹配有歧义时请追问。",
      "parameters": {"type": "object", "properties": {"group": {"type": "string"}, "host": {"type": "string"}},
@@ -84,6 +85,7 @@ ASK_USER_TOOL = {
     "parameters": AgentAskUser.model_json_schema(),
 }
 SYSTEM = ("你是运维助手。只能从本轮 query_assets 查询到的资产准备计划或直接查看；历史查询不能代替本轮查询；分组查询歧义时先请用户澄清。"
+          "先查询目标，取得主机后再调用查看或计划工具。仅对明确未执行、未生成计划的参数错误或目标未查询按提示纠正，不重放已派发动作。"
           "用户明确要求巡检时调用 prepare_inspection；非巡检的查看、日志读取、状态查询及原因调查调用 execute_readonly 直接远程执行，不形成计划、不要求操作确认，不能擅自改为巡检。"
           "用户只要求检查原因时只能执行只读诊断，不得附加启动、修改配置等修复操作。"
           "仅非破坏性修改调用 prepare_operation，成功返回 proposal 后才能告知用户已准备计划及确认框；查看不调用此工具。"
@@ -150,6 +152,68 @@ RAW_TOOL_CALL = re.compile(
     r"<\s*[|｜]+\s*DSML\s*[|｜]+\s*(?:calls|tool_calls|function_calls|invoke)(?=\s|>|$)",
     re.IGNORECASE,
 )
+
+
+def tools_for_assets(tools: list[dict], enabled: bool) -> list[dict]:
+    return tools if enabled else [tool for tool in tools if tool["name"] not in ASSET_TOOLS]
+
+
+def undispatched(name: str, result: dict) -> bool:
+    code = result.get("error_code")
+    if result.get("executed") is not False or result.get("plan_created") is not False:
+        return False
+    return code == "batch_stopped" or (name in ASSET_TOOLS and code in ("invalid_arguments", "targets_not_queried"))
+
+
+def invalid_arguments(fields: str) -> dict:
+    return {"error_code": "invalid_arguments", "executed": False, "plan_created": False,
+            "error": f"参数无效，请修正 {fields}；本次未执行、未生成计划"}
+
+
+def asset_input(name: str, args: dict, ledger: dict[int, dict]) -> OperationInput | InspectionInput | dict:
+    try:
+        if name == "prepare_inspection":
+            fields = {"name", "host_ids", "checks"}
+            if missing_fields := fields - args.keys():
+                return invalid_arguments(", ".join(sorted(missing_fields)))
+            if args.keys() - fields:
+                return invalid_arguments("多余字段，仅允许 name、host_ids、checks")
+            host_ids = args["host_ids"]
+            if (not isinstance(host_ids, list) or not host_ids
+                    or any(type(item) is not int or item <= 0 for item in host_ids)):
+                return invalid_arguments("host_ids（非空正整数列表）")
+        else:
+            data = OperationInput.model_validate(args)
+            host_ids = data.host_ids
+        missing = [item for item in host_ids if item not in ledger]
+        if missing:
+            return {"error_code": "targets_not_queried", "executed": False, "plan_created": False,
+                    "missing_host_ids": missing,
+                    "error": "目标未在本轮查询，请先用 query_assets 补查 missing_host_ids 对应的主机；本次未执行、未生成计划"}
+        if name == "prepare_inspection":
+            return InspectionInput(name=args["name"], checks=args["checks"], hosts=[
+                {"id": item, "version": ledger[item]["version"]} for item in host_ids])
+        return data
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_context=False, include_url=False)
+        if any(error["loc"][-1:] == ("version",) and error["loc"][0] == "hosts" for error in errors):
+            raise  # 资产快照异常不是模型参数错误。
+        error = errors[0]
+        location = error["loc"]
+        if error["type"] == "extra_forbidden":
+            return invalid_arguments("多余字段，请按工具定义传参")
+        if not location:
+            if name == "prepare_inspection":
+                field = "checks" if len(set(host_ids)) == len(host_ids) else "host_ids"
+                return invalid_arguments(f"{field}（不能重复）")
+            return invalid_arguments("name（不能为空白）" if not args["name"].strip() else "host_ids（不能重复）")
+        field = "host_ids" if location[0] == "hosts" else ".".join(map(str, location))
+        return invalid_arguments(field)
+
+
+def batch_stopped() -> dict:
+    return {"error_code": "batch_stopped", "executed": False, "plan_created": False,
+            "error": "同批前序调用未成功，本次未执行、未生成计划"}
 
 
 def final_answer_messages(messages: list[dict], question: str, plan_states: list[dict],
@@ -417,6 +481,7 @@ class ChatManager:
 
     def execute_tool(self, session_id: str, name: str, args: dict, ledger: dict[int, dict],
                      pending: list[dict], *, readable_task_ids: set[str] | None = None,
+                     validated: OperationInput | InspectionInput | None = None,
                      cancel: threading.Event | None = None, deadline: float | None = None,
                      readonly_message_id: int | None = None,
                      agent_task_id: str | None = None,
@@ -425,6 +490,14 @@ class ChatManager:
         def report_progress(stage: str) -> None:
             if on_progress is not None:
                 on_progress(stage)
+
+        if name in ASSET_TOOLS:
+            data = validated if validated is not None else asset_input(name, args, ledger)
+            if isinstance(data, dict):
+                return data
+            host_ids = data.host_ids if isinstance(data, OperationInput) else [item.id for item in data.hosts]
+            hosts = [{key: ledger[item][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
+                     for item in host_ids]
 
         with self.sessions() as session:
             if name == "query_assets":
@@ -467,12 +540,6 @@ class ChatManager:
                                for item in hosts})
                 return {"hosts": hosts}
             if name in ("prepare_operation", "execute_readonly"):
-                try:
-                    data = OperationInput.model_validate(args)
-                    hosts = [{key: ledger[id][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
-                             for id in data.host_ids]
-                except (KeyError, ValidationError):
-                    return {"error": "命令参数无效或主机未在本轮查询"}
                 try:
                     kinds = [validate_command(command.command)[0] for command in data.commands]
                 except ValueError as exc:
@@ -528,18 +595,7 @@ class ChatManager:
                 pending.append(proposal)
                 return {"proposal": proposal}
             if name == "prepare_inspection":
-                try:
-                    if set(args) != {"name", "host_ids", "checks"} or not isinstance(args["host_ids"], list) or any(
-                        type(id) is not int for id in args["host_ids"]
-                    ):
-                        raise ValueError()
-                    data = InspectionInput(name=args["name"], hosts=[{"id": id, "version": ledger[id]["version"]}
-                                          for id in args["host_ids"]], checks=args["checks"])
-                except (KeyError, ValueError, TypeError, ValidationError):
-                    return {"error": "计划参数无效或主机未在本轮查询"}
                 report_progress("prepare_inspection")
-                hosts = [{key: ledger[item.id][key] for key in ("id", "name", "address", "version", "asset_snapshot")}
-                         for item in data.hosts]
                 proposal = {"id": str(uuid4()), "kind": "inspection", "name": data.name, "hosts": hosts,
                             "checks": data.checks, "status": "pending", "task_id": None,
                             "commands": [], "execution": None}
@@ -827,6 +883,7 @@ class ChatManager:
         else:
             available_tools = TOOLS + [FINISH_TASK_TOOL, ASK_USER_TOOL]
 
+        available_tools = tools_for_assets(available_tools, bool(context.ledger))
         self.compact_agent_context(context, available_tools, cancel, task_manager)
         state["messages"] = context.messages
 
@@ -902,6 +959,7 @@ class ChatManager:
                 return current
 
             current["messages"].append(reply.continuation)
+            stopped = False
             for index, call in enumerate(reply.calls):
                 if cancel.is_set():
                     raise ProviderError("请求已取消")
@@ -910,6 +968,18 @@ class ChatManager:
                     if (current_connection is None or current_connection.config_version != context.connection.config_version
                             or current_connection.chat_status != "passed" or current_connection.tool_status != "passed"):
                         raise ProviderError("模型连接已修改或测试状态失效")
+                # 先校验再查重，不能用历史结果绕过本段资格，也不能为拒绝或跳过的调用取得派发资格。
+                validated = None
+                if stopped:
+                    validated = batch_stopped()
+                elif call["name"] in ASSET_TOOLS:
+                    validated = asset_input(call["name"], call["arguments"], context.ledger)
+                if isinstance(validated, dict):
+                    stopped = True
+                    task_manager.finish_tool_work(context, None, call, validated, proposal=None, call_index=index)
+                    current["messages"].append({"role": "tool", "tool_call_id": call["id"],
+                                                "content": json.dumps(validated, ensure_ascii=False)})
+                    continue
                 work_id = task_manager.begin_work(context, "tool", call["name"], call["arguments"])
                 try:
                     previous = task_manager.previous_tool_result(context, work_id, call["name"], call["arguments"])
@@ -918,7 +988,7 @@ class ChatManager:
                     else:
                         result = self.execute_tool(
                             context.session_id, call["name"], call["arguments"], context.ledger, current["pending"],
-                            readable_task_ids=context.readable_task_ids, cancel=cancel, deadline=None,
+                            validated=validated, readable_task_ids=context.readable_task_ids, cancel=cancel, deadline=None,
                             readonly_message_id=context.user_id, agent_task_id=context.task_id,
                             on_readonly_registered=lambda storage, record_id: task_manager.link_readonly(
                                 storage, context, work_id, record_id))
@@ -1146,11 +1216,13 @@ class ChatManager:
                 # 同一最终轮改用纯文字请求，工具历史只作证据，不再发送可调用协议。
                 model_messages = final_answer_messages(state["messages"], content, plan_states, readonly_records)
             report_progress("answer" if tool_enabled and not allow_tool_calls else "model")
-            reply = self.provider(record, model_messages, TOOLS if allow_tool_calls else [],
+            available_tools = tools_for_assets(TOOLS, bool(state["ledger"])) if allow_tool_calls else []
+            reply = self.provider(record, model_messages, available_tools,
                                   on_token=None if tool_enabled or on_token is None else report_token,
                                   cancel=cancel, deadline=deadline, max_tokens=max_tokens,
                                   allow_tool_calls=allow_tool_calls, on_reasoning=on_reasoning)
-            if reply.calls and not allow_tool_calls:
+            if reply.calls and (not allow_tool_calls or (
+                    not state["ledger"] and any(call["name"] in ASSET_TOOLS for call in reply.calls))):
                 raise ProviderError("未授权工具调用")
             state["reply"] = reply
             # 工具调用可能晚于正文到达；确认本轮为最终答复后才向用户发送，避免过程文字先泄露再撤回。
@@ -1175,6 +1247,7 @@ class ChatManager:
             if reply.continuation is None:
                 raise ProviderError("模型响应格式无效")
             state["messages"].append(reply.continuation)
+            stopped = False
             for index, call in enumerate(reply.calls):
                 if cancel and cancel.is_set():
                     raise ProviderError("请求已取消")
@@ -1186,9 +1259,13 @@ class ChatManager:
                         raise ProviderError("模型测试未通过，不能调用运维工具")
                 if cancel and cancel.is_set():
                     raise ProviderError("请求已取消")
-                result = self.execute_tool(session_id, call["name"], call["arguments"], state["ledger"], state["pending"],
-                                           readable_task_ids=readable_task_ids, cancel=cancel, deadline=deadline,
-                                           readonly_message_id=user_id, on_progress=report_progress)
+                if stopped:
+                    result = batch_stopped()
+                else:
+                    result = self.execute_tool(session_id, call["name"], call["arguments"], state["ledger"], state["pending"],
+                                               readable_task_ids=readable_task_ids, cancel=cancel, deadline=deadline,
+                                               readonly_message_id=user_id, on_progress=report_progress)
+                    stopped = undispatched(call["name"], result)
                 state["calls"].append({"call_id": call["id"], "name": call["name"],
                                         "arguments": call["arguments"], "result": result,
                                         "round_index": state["rounds"] - 1, "call_index": index,

@@ -26,8 +26,8 @@ from ..schemas.ai import (AgentControlResult, AgentTaskEvent, AgentTaskInput, Ag
                           AgentTaskUsage, AgentInputRequest, AgentResumeRequest, AgentFinishTask,
                           AgentAskUser, AgentCheckpoint, AgentEventData)
 from ..schemas.pagination import PageResponse
-from .ai_chat import AgentRunContext, ChatManager, MAX_CHAT_OPERATIONS
-from .ai_chat import readonly_summary
+from .ai_chat import ASSET_TOOLS, AgentRunContext, ChatManager, MAX_CHAT_OPERATIONS
+from .ai_chat import readonly_summary, undispatched
 from .ai_feature_models import load_feature_models
 from .ai_command_policy import validate_command
 from .ai_provider import TokenUsage
@@ -60,7 +60,11 @@ def _readonly_identity(arguments: dict) -> dict | None:
 
 def _work_digest(kind: str, action: str, arguments: dict) -> str:
     identity = _readonly_identity(arguments) if kind == "tool" and action in ("execute_readonly", "prepare_operation") else None
-    return sha256(json.dumps(identity if identity is not None else arguments, ensure_ascii=False, sort_keys=True,
+    return _input_digest(identity if identity is not None else arguments)
+
+
+def _input_digest(arguments: dict) -> str:
+    return sha256(json.dumps(arguments, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -590,10 +594,20 @@ class AgentTaskManager:
         with self.work_changed:
             self.work_changed.notify_all()
 
-    def finish_tool_work(self, context, work_id: str, call: dict, result: dict,
+    def finish_tool_work(self, context, work_id: str | None, call: dict, result: dict,
                          proposal: dict | None, call_index: int) -> None:
         with self.guard, self._session(write=True) as session:
-            record, work = self._owned_work(session, context, work_id, settling=True)
+            if work_id is None:
+                # 校验拒绝和同批跳过只登记原始输入，不解析命令、派发或开启计时区间。
+                if proposal is not None or not undispatched(call["name"], result):
+                    raise HTTPException(409, "工具工作项状态已变更")
+                record = repository.task(session, context.task_id)
+                work = AIAgentWork(id=str(uuid4()), agent_task_id=record.id, run_id=context.run_id,
+                                   kind="tool", action=call["name"], input_digest=_input_digest(call["arguments"]),
+                                   status="prepared")
+                repository.prepare_work(session, record, work, context.generation, context.run_id, record.version)
+            else:
+                record, work = self._owned_work(session, context, work_id, settling=True)
             if work.kind != "tool" or work.action != call["name"]:
                 raise HTTPException(409, "工具工作项状态已变更")
             repository.stage_tool_result(
@@ -643,7 +657,7 @@ class AgentTaskManager:
         work.result_refs = {"record_id": record_id}
 
     def previous_tool_result(self, context: AgentRunContext, work_id: str, name: str, args: dict) -> dict | None:
-        if name not in ("execute_readonly", "prepare_operation", "prepare_inspection"):
+        if name not in ASSET_TOOLS:
             return None
         digest = _work_digest("tool", name, args)
         with self._session() as session:
@@ -656,7 +670,8 @@ class AgentTaskManager:
                                      and _readonly_identity(entry.arguments) == identity), None)
                     if original is not None:
                         return readonly_summary(original.result, original.id, session_id=context.session_id)
-            previous = next((entry.result for entry in history if entry.name == name and entry.arguments == args), None)
+            previous = next((entry.result for entry in history if entry.name == name and entry.arguments == args
+                             and not undispatched(entry.name, entry.result)), None)
             if previous is not None:
                 return previous
             previous_work = session.scalar(select(AIAgentWork).where(
@@ -733,8 +748,9 @@ class AgentTaskManager:
             record, work = self._owned_work(session, context, work_id)
             history = [entry for entry in conversations.history(session, record.session_id, agent_task_id=record.id)
                        if entry.name != "readonly_execution"]
+            evidence = [entry for entry in history if not undispatched(entry.name, entry.result)]
             if data.evidence_refs:
-                known_refs = {entry.call_id for entry in history}
+                known_refs = {entry.call_id for entry in evidence}
                 if not set(data.evidence_refs) <= known_refs:
                     raise HTTPException(422, "结束结果引用了未登记的证据")
             other_work = list(session.scalars(select(AIAgentWork).where(
@@ -757,6 +773,29 @@ class AgentTaskManager:
             if proposal is not None and self._proposal_running(session, proposal):
                 raise HTTPException(409, "计划执行尚未收束")
             if data.outcome == "achieved":
+                # 历史按写入顺序返回。只有拒绝之后的查看成功或计划才能逐台消除缺口。
+                rejected: dict[str, set[int]] = {}
+                for entry in history:
+                    if entry.name not in ASSET_TOOLS:
+                        continue
+                    if undispatched(entry.name, entry.result):
+                        if entry.result["error_code"] != "batch_stopped":
+                            targets = rejected.setdefault(entry.name, set())
+                            ids = entry.arguments.get("host_ids")
+                            if isinstance(ids, list):
+                                targets.update(item for item in ids if type(item) is int and item > 0)
+                        continue
+                    if "record_id" in entry.result and entry.result.get("status") == "succeeded":
+                        actions = ("execute_readonly", "prepare_operation")
+                    elif "proposal" in entry.result:
+                        actions = (entry.name,)
+                    else:
+                        continue
+                    for action in actions:
+                        if action in rejected:
+                            rejected[action].difference_update(entry.arguments["host_ids"])
+                            if not rejected[action]:
+                                del rejected[action]
                 failed_work = session.scalar(select(AIAgentWork.id).where(
                     AIAgentWork.agent_task_id == record.id,
                     AIAgentWork.kind != "model",
@@ -772,11 +811,11 @@ class AgentTaskManager:
                     or state.get("failed_hosts", 0) > 0
                     for state in (entry.result, entry.result.get("task"), entry.result.get("execution"),
                                   entry.result.get("analysis") if entry.arguments.get("source") == "ai" else None)
-                    if isinstance(state, dict)) for entry in history)
+                    if isinstance(state, dict)) for entry in evidence)
                 proposal_failed = proposal is not None and (proposal.status == "cancelled" or (
                     proposal.execution is not None and proposal.execution["status"] != "succeeded"))
                 inspection = session.get(InspectionTask, proposal.task_id) if proposal is not None and proposal.task_id else None
-                if (failed_work is not None or incomplete or failed_result or proposal_failed
+                if (rejected or failed_work is not None or incomplete or failed_result or proposal_failed
                         or record.checkpoint["unresolved_work_ids"]
                         or (inspection is not None and (inspection.status != "completed" or inspection.failed_hosts))):
                     raise HTTPException(422, "仍有失败、未知或未完成范围，不能标记为已达成")

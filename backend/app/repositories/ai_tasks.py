@@ -224,9 +224,10 @@ def stage_tool_result(session: Session, record: AIAgentTask, work: AIAgentWork, 
         agent_task_id=current.id, call_id=call["id"], round_index=call["round_index"],
         call_index=call["call_index"], assistant_text="", name=call["name"],
         arguments=call["arguments"], result=result))
-    work.status, work.finished_at = "completed", utc_now()
+    work.status = "not_executed" if work.status == "prepared" else "completed"
+    work.finished_at = utc_now()
     work.result_refs = result_refs(call["name"], result)
-    append_event(session, current, "work_state", AgentEventData(work_status="completed"), work.id)
+    append_event(session, current, "work_state", AgentEventData(work_status=work.status), work.id)
     if proposal is not None:
         append_event(session, current, "proposal_ready", AgentEventData(proposal_id=proposal["id"]))
     return proposal["id"] if proposal is not None else None
