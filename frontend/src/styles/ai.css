@@ -25,7 +25,14 @@
 :is(.ai-session-select, .ai-session-more, .ai-session-expand, .ai-session-archive):disabled { color: var(--ui-disabled-text); cursor: not-allowed; }
 .ai-session-select { height: var(--ui-menu-item-height); flex: 1; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-tooltip { max-width: min(var(--ui-confirm-width), 50vw); overflow-wrap: anywhere; white-space: normal; }
-.ai-session-editor.ui-form { flex: 1; min-width: 0; padding: var(--ui-space-2); gap: var(--ui-space-1); }
+.ai-session-editor.ui-form {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--ui-menu-item-height);
+  align-content: center;
+  padding: 0 var(--ui-space-2);
+  gap: var(--ui-space-1);
+}
 .ai-session-tools { display: flex; flex: none; position: absolute; right: 0; opacity: 0; pointer-events: none; }
 .ai-session-row:is(:hover, :focus-within, .menu-open) .ai-session-tools { position: static; opacity: 1; pointer-events: auto; }
 .ai-session-more { display: grid; place-items: center; color: var(--ui-text-secondary); }

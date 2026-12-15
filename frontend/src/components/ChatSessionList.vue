@@ -112,8 +112,7 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
           <div v-for="session in rows" :key="session.id" class="ai-session-row" role="group" :aria-label="session.title"
             :class="{ active: selectedId === session.id, 'menu-open': menuId === session.id }">
             <div v-if="editingId === session.id" class="ai-session-editor ui-form" @keydown="renameKey($event, session.id)">
-              <label :for="nameId" class="ui-text-muted">会话名称（必填）</label>
-              <ElInput :id="nameId" v-model="draft" required name="title" autocomplete="off" :readonly="busy"
+              <ElInput :id="nameId" v-model="draft" aria-label="会话名称" required name="title" autocomplete="off" :readonly="busy"
                 :aria-invalid="!!error" :aria-describedby="error ? `${nameId}-error` : undefined"
                 @input="error = ''" @blur="!busy && (editingId = null)" />
               <FieldError :id="`${nameId}-error`" :message="error" />
