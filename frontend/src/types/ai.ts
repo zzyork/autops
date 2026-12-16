@@ -51,6 +51,7 @@ export interface ChatMessage {
   content: string
   created_at: string
   status: 'completed' | 'failed' | 'interrupted'
+  inspection_download_task_id?: string | null
 }
 export interface MessageBranchInput {
   include_message: boolean

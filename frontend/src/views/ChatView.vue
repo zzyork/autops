@@ -6,6 +6,8 @@ import ChatMessageEditor from '@/components/ChatMessageEditor.vue'
 import ChatProposalCard from '@/components/ChatProposalCard.vue'
 import ChatOperationCard from '@/components/ChatOperationCard.vue'
 import ChatTaskCard from '@/components/ChatTaskCard.vue'
+import ChatInspectionDownloads from '@/components/ChatInspectionDownloads.vue'
+import { useChatInspections } from '@/components/chatInspections'
 import FieldError from '@/components/FieldError.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
 import ChatSessionList from '@/components/ChatSessionList.vue'
@@ -63,6 +65,8 @@ const transientReasoningByMessage = ref(new Map<string, string>())
 const foreground = ref<'create' | 'branch' | 'decision' | null>(null)
 const operation = computed(() => reply.value ? 'send' : foreground.value)
 const editingMessage = ref<ChatMessage | null>(null)
+const showHistory = computed(() => detail.value !== null && detail.value.id === selectedId.value
+  && (detailLoaded.value || detailRefreshing.value || editingMessage.value !== null))
 const editDraft = ref('')
 const regeneratingMessageId = computed(() => reply.value?.sourceId)
 const regenerationError = ref('')
@@ -123,9 +127,15 @@ const messageRows = computed(() => {
     displayed = [...displayed, editingMessage.value]
   }
   let retryMessage: ChatMessage | undefined
+  const confirmedTasks = new Set(detail.value?.proposals
+    .filter((proposal) => proposal.kind === 'inspection' && proposal.status === 'confirmed')
+    .map((proposal) => proposal.task_id))
   return displayed.map((message) => {
     if (message.role === 'user') retryMessage = message
-    return { message, retryMessage }
+    const taskId = message.inspection_download_task_id
+    const downloadTaskId = message.role === 'assistant' && message.status === 'completed'
+      && taskId && confirmedTasks.has(taskId) ? taskId : null
+    return { message, retryMessage, downloadTaskId }
   })
 })
 const displayedProposals = computed(() => {
@@ -137,6 +147,17 @@ const displayedProposals = computed(() => {
     .at(-1)?.retryMessage?.id
   if (!messageId) return []
   return session.proposals.filter((proposal) => session.proposal_message_ids[proposal.id] === messageId)
+})
+const inspections = useChatInspections(selectedId, () => {
+  const tasks = new Map<string, boolean>()
+  if (!showHistory.value) return tasks
+  for (const { downloadTaskId } of messageRows.value) {
+    if (downloadTaskId) tasks.set(downloadTaskId, false)
+  }
+  for (const proposal of displayedProposals.value) {
+    if (proposal.kind === 'inspection' && proposal.task_id) tasks.set(proposal.task_id, true)
+  }
+  return tasks
 })
 const autoOpenOperation = computed(() => archived.value || archiveOpen.value ? undefined : displayedProposals.value
   .filter((proposal) => proposal.kind === 'operation' && proposal.status === 'pending').at(-1))
@@ -932,7 +953,7 @@ onUnmounted(() => {
               <p v-if="selectedId && detailLoading && !detail" class="ai-placeholder">正在读取历史…</p>
               <p v-else-if="selectedId && !detailLoaded && !detailLoading" class="ui-load-retry">{{ editingMessage ? '历史刷新失败，当前编辑内容已保留。' : '历史未加载。' }}<ElButton @click="loadDetail(selectedId!)">重试</ElButton></p>
               <!-- 刷新时保留消息和任务卡片，避免滚动区高度坍缩；失败时仍可取消编辑。 -->
-              <template v-if="detail && (detailLoaded || detailRefreshing || editingMessage)">
+              <template v-if="detail && showHistory">
                 <ChatMessageItem
                   v-for="row in messageRows"
                   :key="row.message.id"
@@ -947,6 +968,9 @@ onUnmounted(() => {
                   @retry="row.retryMessage && retry(row.retryMessage)"
                   @branch="fork(row.message)"
                 >
+                  <template v-if="row.downloadTaskId" #downloads>
+                    <ChatInspectionDownloads :key="row.downloadTaskId" :inspection="inspections.get(row.downloadTaskId)!" />
+                  </template>
                   <template #editor>
                     <ChatMessageEditor
                       v-model="editDraft"
@@ -977,7 +1001,8 @@ onUnmounted(() => {
                   </p>
                   <ChatTaskCard
                     v-if="proposal.kind === 'inspection' && proposal.task_id"
-                    :task-id="proposal.task_id"
+                    :key="proposal.task_id"
+                    :inspection="inspections.get(proposal.task_id)!"
                     :read-only="archived"
                     @activity="refreshActivityOnFocus"
                     @report-toggle="updateReportExpansion(proposal.id, $event)"

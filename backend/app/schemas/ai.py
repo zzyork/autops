@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
+from itertools import pairwise
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (AwareDatetime, BaseModel, ConfigDict, Field, ModelWrapValidatorHandler,
+                      StringConstraints, field_validator, model_validator)
 
+from ..ai_models import AISession
 from .inspections import CheckId
 
 
@@ -159,6 +162,7 @@ class Message(BaseModel):
     content: str
     created_at: datetime
     status: Literal["completed", "failed", "interrupted"]
+    inspection_download_task_id: str | None = None
 
     @field_validator("id", mode="before")
     @classmethod
@@ -250,6 +254,32 @@ class Detail(Summary):
     proposals: list[Proposal]
     proposal_message_ids: dict[str, str]
     inspection_tasks: list[InspectionTaskLink] = Field(default_factory=list)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def attach_inspection_downloads(cls, value: object, handler: ModelWrapValidatorHandler["Detail"]) -> "Detail":
+        detail = handler(value)
+        if not isinstance(value, AISession):
+            return detail
+        downloads: dict[str, set[str]] = {}
+        for entry in value.tool_history:
+            # Agent 完成时才将本次工具结果转入对话历史，未提交的工作记录不属于回复。
+            if entry.agent_task_id is not None or entry.name != "download_inspection" or "error" in entry.result:
+                continue
+            task_id = entry.result.get("task_id")
+            if isinstance(task_id, str) and task_id:
+                downloads.setdefault(str(entry.message_id), set()).add(task_id)
+        if not downloads:
+            return detail
+        # 分支不继承计划，任务删除后关联失效；不能据此替原本有歧义的回复选定任务。
+        linked = {plan.task_id for plan in detail.proposals
+                  if plan.kind == "inspection" and plan.status == "confirmed" and plan.task_id is not None}
+        for user, reply in pairwise(detail.messages):
+            ids = downloads.get(user.id)
+            if (ids and len(ids) == 1 and ids <= linked and user.role == "user" and reply.role == "assistant"
+                    and user.status == reply.status == "completed"):
+                reply.inspection_download_task_id, = ids
+        return detail
 
 
 AgentTaskStatus = Literal["queued", "running", "waiting_tasks", "waiting_input", "waiting_approval", "paused",

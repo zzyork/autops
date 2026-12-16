@@ -3,11 +3,12 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElButton, ElTag } from 'element-plus'
 import { generateInspectionAnalysis, getInspectionAnalysis } from '@/api/inspections'
 import { showSystemError } from '@/components/feedback'
-import { isActiveRun, runLabel } from '@/components/inspectionDisplay'
+import { isActiveRun } from '@/components/inspectionDisplay'
+import { downloadInspectionAnalysis, downloadingAnalyses } from '@/components/inspectionDownloads'
 import { timeLabel } from '@/components/timeDisplay'
 import InspectionAnalysisGroup from '@/components/InspectionAnalysisGroup.vue'
-import { analysisHostLabel, analysisSeverityLabel as severityLabel, analysisState, analysisStatusLabel as statusLabel, groupAnalysisProblems, issueDiagnosticGroups } from '@/components/inspectionAnalysisDisplay'
-import type { AnalysisEvidence, AnalysisIssue, AnalysisResponse, RunStatus } from '@/types/inspections'
+import { analysisState, analysisStatusLabel as statusLabel, groupAnalysisProblems } from '@/components/inspectionAnalysisDisplay'
+import type { AnalysisResponse, RunStatus } from '@/types/inspections'
 
 const props = defineProps<{ taskId: string; taskStatus: RunStatus; readOnly?: boolean }>()
 const emit = defineEmits<{
@@ -29,16 +30,6 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 const report = computed(() => response.value?.report ?? null)
 const problemGroups = computed(() => report.value ? groupAnalysisProblems(report.value) : [])
-const analyzedLogEvidence = computed(() => {
-  const value = report.value
-  if (!value) return []
-  const ids = new Set(value.issues.flatMap((issue) => issue.evidence_ids))
-  return value.evidence.filter((item) => item.kind === 'log' && ids.has(item.id))
-})
-
-function kindLabel(kind: AnalysisEvidence['kind']): string {
-  return { host: '主机', check: '检查', finding: '风险发现', log: '日志' }[kind]
-}
 
 function schedule() {
   clearTimeout(timer)
@@ -105,55 +96,6 @@ async function generate() {
   }
 }
 
-function exportText() {
-  const value = report.value
-  if (!loaded.value || !value) return
-  const issueLines = (issue: AnalysisIssue, host: string) => [
-    `[${severityLabel(issue.severity)}] ${issue.title} · ${host}`,
-    ...(issue.log_source != null ? [`日志文件路径 / 来源：${issue.log_source}`] : []),
-    ...(issue.log_message != null ? [`报错内容：${issue.log_message}`] : []),
-    ...issueDiagnosticGroups(issue).flatMap((group) => [
-      `诊断组：${group.id}；${group.host_count} 台主机；${group.occurrences} 次来源观察`,
-      `报错模板：${group.template}`,
-      ...group.observations.map((item) => `${analysisHostLabel(item)} · ${item.source} · ${item.occurrences} 次 · ${item.first_time ?? '时间未知'} 至 ${item.last_time ?? '时间未知'}`),
-    ]),
-    `报错原因：${issue.analysis}`,
-    `处理手段建议：${issue.recommendation}`,
-    `证据：${issue.evidence_ids.join('、') || '无'}`,
-    '',
-  ]
-  const content = [
-    '巡检 AI 汇报', `任务：${value.task_name}（${runLabel(value.task_status)}）`,
-    `采集开始：${timeLabel(value.inspection_started_at)}；结束：${timeLabel(value.inspection_finished_at)}`,
-    `生成时间：${timeLabel(value.generated_at)}`, `模型：${value.model_name} (v${value.model_version})`,
-    `范围：${value.host_count} 台主机，${value.finding_count} 条发现，${value.log_count} 条日志`,
-    ...problemGroups.value.flatMap((group) => [
-      '', `${group.title}（${group.problems.length} 项）`,
-      ...group.problems.flatMap((problem) => {
-        if (problem.kind === 'issue') return issueLines(problem.issue, problem.host)
-        const item = problem.finding
-        return [`[${severityLabel(item.severity)}] ${analysisHostLabel(item)} · ${item.check_title}：${item.content}`]
-      }),
-    ]),
-    ...(analyzedLogEvidence.value.length ? [
-      '', '日志证据',
-      ...analyzedLogEvidence.value.flatMap((item) => [
-        `[${item.id}] ${severityLabel(item.severity)} / ${kindLabel(item.kind)} / ${analysisHostLabel(item)}`,
-        `${item.check_title} / ${item.source}${item.source_table_index != null ? ` / 来源表 ${item.source_table_index}` : ''}`, item.content,
-        ...(item.original_lines ?? []).map((line, index) => item.original_indices?.[index] != null ? `结果行 ${item.original_indices[index]}：${line}` : line), '',
-      ]),
-    ] : []),
-  ].join('\n')
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = '巡检AI汇报.txt'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 watch(() => props.taskId, () => {
   session++
   request++
@@ -194,7 +136,7 @@ onUnmounted(() => {
     <div class="inspection-analysis-toolbar">
       <div class="inspection-analysis-actions">
         <ElButton v-if="!readOnly" type="primary" :loading="generating" :disabled="!loaded || !response?.can_generate || isActiveRun(taskStatus) || response?.status === 'queued' || response?.status === 'running' || loading" @click="generate">{{ report ? '重新生成' : '生成 AI 汇报' }}</ElButton>
-        <ElButton v-if="loaded && report" @click="exportText">导出汇报</ElButton>
+        <ElButton v-if="loaded && report" :loading="downloadingAnalyses.has(taskId)" @click="downloadInspectionAnalysis(taskId, report)">导出汇报</ElButton>
       </div>
       <ElButton :loading="loading" :disabled="generating" @click="refresh">刷新</ElButton>
     </div>

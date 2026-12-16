@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElCollapse, ElCollapseItem, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
-import { getInspectionReportArchive } from '@/api/inspections'
+import { downloadInspectionArchive, downloadingArchives } from '@/components/inspectionDownloads'
 import { SYSTEM_ERROR_MESSAGE } from '@/api/http'
 import { showSystemError } from '@/components/feedback'
 import { ensureSSHIdentities, wasSSHOperationStarted } from '@/api/sshIdentity'
@@ -20,7 +20,6 @@ const CHECK_STATUS_MESSAGES: Record<CheckStatus, string> = {
 
 const props = defineProps<{ task: TaskDetail }>()
 const hostId = ref<string | null>(null)
-const exporting = ref(false)
 const selectedHost = computed(() => props.task.hosts.find((host) => host.id === hostId.value) ?? null)
 const serviceFailure = computed(() => {
   const host = selectedHost.value
@@ -75,7 +74,6 @@ watch(() => props.task.id, () => {
   promptedHosts.clear()
   checkingIdentity.value = false
   hostId.value = props.task.hosts[0]?.id ?? null
-  exporting.value = false
 }, { immediate: true })
 onUnmounted(() => { session++ })
 watch(() => props.task, (task) => {
@@ -96,34 +94,16 @@ watch([() => props.task.id, hostId], () => {
   expandedChecks.value = []
 }, { immediate: true })
 
-async function exportReport() {
-  if (isActiveRun(props.task.status) || exporting.value) return
+function exportReport() {
   const current = session
-  const taskId = props.task.id
-  exporting.value = true
-  try {
-    const archive = await getInspectionReportArchive(taskId)
-    if (current !== session) return
-    const url = URL.createObjectURL(archive)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `inspection-${taskId}.zip`
-    document.body.append(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch (error) {
-    if (current === session) showSystemError(error)
-  } finally {
-    if (current === session) exporting.value = false
-  }
+  return downloadInspectionArchive(props.task, () => current === session)
 }
 </script>
 
 <template>
   <section class="inspection-detail" aria-label="巡检任务详情">
     <InspectionTaskHeader :task="task">
-      <ElButton :disabled="isActiveRun(task.status)" :loading="exporting" @click="exportReport">导出报告</ElButton>
+      <ElButton :disabled="isActiveRun(task.status)" :loading="downloadingArchives.has(task.id)" @click="exportReport">导出报告</ElButton>
     </InspectionTaskHeader>
     <template v-if="task.hosts.length">
       <div class="inspection-host-choice">

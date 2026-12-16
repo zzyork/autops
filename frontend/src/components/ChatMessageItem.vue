@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, useSlots, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import ChatMessageActionButton from '@/components/ChatMessageActionButton.vue'
 import ChatMarkdownContent from '@/components/ChatMarkdownContent.vue'
@@ -18,6 +18,7 @@ const props = defineProps<{
   reasoningStreaming?: boolean
 }>()
 const emit = defineEmits<{ edit: []; retry: []; branch: [] }>()
+const slots = useSlots()
 const editAction = ref<InstanceType<typeof ChatMessageActionButton> | null>(null)
 const copyState = ref<'idle' | 'copying' | 'copied' | 'failed' | 'unavailable'>('idle')
 const copyFeedback = computed(() => {
@@ -34,6 +35,13 @@ watch(() => props.editing, (editing, wasEditing) => {
 }, { flush: 'post' })
 
 watch(() => props.message.content, () => { copyState.value = 'idle' })
+
+// 条件插槽不是响应式属性，渲染时读取当前是否有下载卡片。
+function isDownloadNotice(): boolean {
+  if (!slots.downloads || props.message.role !== 'assistant') return false
+  const text = props.message.content.trim()
+  return text === '巡检报告' || /^本次会话的巡检记录已准备好下载，你可以?在下方下载原始巡检报告。$/.test(text)
+}
 
 async function copy(): Promise<void> {
   if (copyState.value === 'copying') return
@@ -72,11 +80,12 @@ async function copy(): Promise<void> {
     <template v-else>
       <ChatReasoningPanel v-if="message.role === 'assistant'"
         :progress="responseProgress" :reasoning="reasoningContent" :streaming="reasoningStreaming" />
-      <ChatMarkdownContent v-if="message.role === 'assistant' && message.content" class="ai-message-content" :content="message.content" />
+      <ChatMarkdownContent v-if="message.role === 'assistant' && message.content && !isDownloadNotice()" class="ai-message-content" :content="message.content" />
       <p v-else-if="message.role === 'user'" class="ai-message-content ai-message-text">{{ message.content }}</p>
+      <slot name="downloads" />
     </template>
-    <div v-if="message.id && !editing" class="ai-message-actions" role="group" aria-label="消息操作">
-      <ChatMessageActionButton label="复制" :disabled="copyState === 'copying'" @click="copy">
+    <div v-if="message.id && !editing && (!readOnly || !isDownloadNotice())" class="ai-message-actions" role="group" aria-label="消息操作">
+      <ChatMessageActionButton v-if="!isDownloadNotice()" label="复制" :disabled="copyState === 'copying'" @click="copy">
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 6V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h2" /></svg>
       </ChatMessageActionButton>
       <ChatMessageActionButton v-if="!readOnly && message.role === 'user'" ref="editAction" label="编辑" :disabled="actionsDisabled" @click="emit('edit')">
@@ -89,6 +98,6 @@ async function copy(): Promise<void> {
         <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10M18 7a6 6 0 0 1-6 6H6" /></svg>
       </ChatMessageActionButton>
     </div>
-    <p v-if="copyFeedback && !editing" class="ai-message-action-feedback" :class="{ 'ai-message-action-error': copyState !== 'copied' }" role="status">{{ copyFeedback }}</p>
+    <p v-if="copyFeedback && !editing && !isDownloadNotice()" class="ai-message-action-feedback" :class="{ 'ai-message-action-error': copyState !== 'copied' }" role="status">{{ copyFeedback }}</p>
   </div>
 </template>

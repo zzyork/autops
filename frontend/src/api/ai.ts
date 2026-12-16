@@ -49,6 +49,7 @@ function isChatSession(value: unknown): value is ChatSession {
   return value.messages.every((message: unknown) => isRecord(message) && typeof message.id === 'string'
     && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
     && typeof message.created_at === 'string'
+    && (message.inspection_download_task_id == null || typeof message.inspection_download_task_id === 'string')
     && (message.status === 'completed' || message.status === 'failed' || message.status === 'interrupted'))
     && value.proposals.every((proposal: unknown) => isRecord(proposal) && typeof proposal.id === 'string'
       && typeof proposal.name === 'string' && Array.isArray(proposal.hosts)
