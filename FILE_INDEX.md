@@ -196,6 +196,7 @@
 | `frontend/src/components/HostForm.vue` | 主机连接信息、基本信息与备注表单展示。 |
 | `frontend/src/components/HostBasicInfoDialog.vue` | 主机基础信息采集预览、地址选择与保存弹窗。 |
 | `frontend/src/components/BatchHostBasicInfoDialog.vue` | 批量基础信息统一预览、逐台 IP 选择与批量保存弹窗。 |
+| `frontend/src/components/hostColumnWidths.ts` | 主机表格列宽调整、可用空间分配和浏览器列宽记忆。 |
 | `frontend/src/components/hostDisplay.ts` | 主机名称与连接地址的显示标识。 |
 | `frontend/src/components/TestStatus.vue` | 共用测试状态图标、可选图文标签及状态说明。 |
 | `frontend/src/components/sshTestDisplay.ts` | SSH 测试状态与提示文案映射。 |
@@ -219,6 +220,8 @@
 | `frontend/src/components/ListPagination.vue` | 共用列表分页控件。 |
 | `frontend/src/components/pagination.ts` | 共用分页配置与本地数组分页。 |
 | `frontend/src/components/serverPagination.ts` | 共用服务端分页请求与状态管理。 |
+| `frontend/src/components/AssetLoadError.vue` | 资产列表与表单的行内异常、手动重试和焦点恢复。 |
+| `frontend/src/components/assetOptions.ts` | 资产分组、跳板机和 SSH 密钥关联选项的读取状态及过期响应处理。 |
 | `frontend/src/components/ConsoleLayout.vue` | 控制台共用顶栏、侧栏与内容布局。 |
 | `frontend/src/components/WorkspaceTabs.vue` | 工作区标签栏与页面面板。 |
 | `frontend/src/components/WorkspacePage.vue` | 工作区页面路由与可见状态容器。 |

@@ -3,6 +3,7 @@ import { ref, useId, watch } from 'vue'
 import { ElAlert, ElButton, ElDialog, ElInput, ElLoading, ElMessageBox, ElTable, ElTableColumn } from 'element-plus'
 import { createGroup, deleteGroup, listGroupsPage, updateGroup } from '@/api/assets'
 import ListPagination from '@/components/ListPagination.vue'
+import AssetLoadError from '@/components/AssetLoadError.vue'
 import FieldError from '@/components/FieldError.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
 import { useServerPagination } from '@/components/serverPagination'
@@ -12,17 +13,16 @@ import '@/styles/assets.css'
 
 const vLoading = ElLoading.directive
 const { items: groups, page, pageSize, total, loading, loadFailed, refresh: loadGroups } =
-  useServerPagination<HostGroup>(listGroupsPage)
+  useServerPagination<HostGroup>(listGroupsPage, { inlineError: true })
 const localError = ref('')
 const dialog = ref(false)
-const dialogError = ref('')
 const formRoot = ref<HTMLElement | null>(null)
 const formId = useId()
 const saving = ref(false)
 const editingGroup = ref<HostGroup | null>(null)
 const form = ref({ name: '', remark: '' })
-const nameError = ref(false)
-watch(() => form.value.name, () => { nameError.value = false; dialogError.value = '' })
+const nameError = ref('')
+watch(() => form.value.name, () => { nameError.value = '' })
 
 function refreshGroups() {
   localError.value = ''
@@ -32,16 +32,19 @@ function refreshGroups() {
 function openGroup(group: HostGroup | null = null) {
   editingGroup.value = group
   form.value = { name: group?.name ?? '', remark: group?.remark ?? '' }
-  nameError.value = false
-  dialogError.value = ''
+  nameError.value = ''
   dialog.value = true
 }
 
 async function saveGroup() {
   const body = { name: form.value.name.trim(), remark: form.value.remark.trim() }
-  if (!body.name) { nameError.value = true; dialogError.value = '请输入分组名称。'; focusFormFeedback(formRoot.value); return }
+  if (saving.value) return
+  if (!body.name) {
+    nameError.value = '请输入分组名称。'
+    focusFormFeedback(formRoot.value)
+    return
+  }
   saving.value = true
-  dialogError.value = ''
   try {
     if (editingGroup.value) await updateGroup(editingGroup.value.id, body)
     else await createGroup(body)
@@ -72,23 +75,48 @@ async function removeGroup(group: HostGroup) {
 </script>
 
 <template>
-    <main class="console-main">
-      <section class="ui-panel" aria-label="分组列表">
-        <div class="ui-toolbar"><ElButton type="primary" @click="openGroup()">新增分组</ElButton><ElButton :loading="loading" @click="refreshGroups">刷新</ElButton></div>
+    <main class="console-main asset-main">
+      <section class="ui-panel asset-list" aria-labelledby="groups-title">
+        <div class="section-header">
+          <div class="asset-title">
+            <h1 id="groups-title">分组管理</h1>
+            <span v-if="!loading && !loadFailed" class="asset-total">共 {{ total }} 条</span>
+          </div>
+          <ElButton type="primary" @click="openGroup()">新增分组</ElButton>
+        </div>
+        <div class="ui-toolbar">
+          <ElButton class="group-refresh" data-recovery-focus :loading="loading" @click="refreshGroups">刷新</ElButton>
+        </div>
         <ElAlert v-if="localError" :title="localError" type="error" :closable="false" show-icon class="ui-page-alert" />
-        <div class="ui-table-wrap">
-          <ElTable v-loading="loading" :data="groups" row-key="id" class="ui-table" :empty-text="loadFailed ? '' : loading ? '加载中' : '暂无分组，请新增分组'">
+        <AssetLoadError v-if="loadFailed" class="list-error" :retry="refreshGroups" />
+        <div v-else class="ui-table-wrap">
+          <ElTable v-loading="loading" :data="groups" row-key="id" height="100%" scrollbar-always-on class="ui-table" :empty-text="loading ? '加载中' : '暂无分组，请新增分组'">
             <ElTableColumn prop="name" label="分组名称" min-width="180"><template #default="{ row }"><div class="ui-item-title">{{ row.name }}</div></template></ElTableColumn>
-            <ElTableColumn prop="host_count" label="主机数量" width="120" />
-            <ElTableColumn prop="remark" label="备注" min-width="260"><template #default="{ row }"><div class="ui-text-pre-wrap">{{ row.remark }}</div></template></ElTableColumn>
-            <ElTableColumn label="操作" width="144" fixed="right"><template #default="{ row }"><ElButton link type="primary" @click="openGroup(row as HostGroup)">编辑</ElButton><span class="wrapped-action" :title="row.host_count ? '请先移动或删除组内主机' : undefined"><ElButton link type="danger" :disabled="row.host_count > 0" @click="removeGroup(row as HostGroup)">删除</ElButton></span></template></ElTableColumn>
+            <ElTableColumn prop="host_count" label="主机数量" width="136" />
+            <ElTableColumn prop="remark" label="备注" min-width="220"><template #default="{ row }"><div class="ui-text-pre-wrap">{{ row.remark }}</div></template></ElTableColumn>
+            <ElTableColumn label="操作" width="144" :resizable="false">
+              <template #default="{ row }">
+                <ElButton link type="primary" @click="openGroup(row as HostGroup)">编辑</ElButton>
+                <span class="wrapped-action" :title="row.host_count ? '请先移动或删除组内主机' : undefined">
+                  <ElButton link type="danger" :disabled="row.host_count > 0" @click="removeGroup(row as HostGroup)">删除</ElButton>
+                </span>
+              </template>
+            </ElTableColumn>
           </ElTable>
         </div>
-        <ListPagination v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading && !loadFailed" :disabled="loading || loadFailed" />
+        <ListPagination v-if="!loadFailed" v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading" :disabled="loading" />
       </section>
     </main>
     <ElDialog v-model="dialog" align-center :title="editingGroup ? '编辑分组' : '新增分组'" width="min(var(--ui-confirm-width), calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
-      <div ref="formRoot" class="ui-form"><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon data-form-error tabindex="-1" /><div class="field" :class="{ 'is-error': nameError }"><label :for="`${formId}-name`">分组名称 <em>*</em></label><ElInput :id="`${formId}-name`" v-model="form.name" maxlength="100" placeholder="输入分组名称" :aria-invalid="nameError ? 'true' : undefined" :aria-describedby="nameError ? `${formId}-name-error` : undefined" /><FieldError :id="`${formId}-name-error`" :message="nameError ? dialogError : ''" /></div><label class="field"><span>备注</span><ElInput v-model="form.remark" type="textarea" :rows="3" placeholder="可选" /></label></div>
+      <div ref="formRoot" class="ui-form">
+        <div class="field" :class="{ 'is-error': !!nameError }">
+          <label :for="`${formId}-name`">分组名称 <em>*</em></label>
+          <ElInput :id="`${formId}-name`" v-model="form.name" maxlength="100" placeholder="输入分组名称"
+            :aria-invalid="nameError ? 'true' : undefined" :aria-describedby="nameError ? `${formId}-name-error` : undefined" />
+          <FieldError :id="`${formId}-name-error`" :message="nameError" />
+        </div>
+        <label class="field"><span>备注</span><ElInput v-model="form.remark" type="textarea" :rows="3" placeholder="可选" /></label>
+      </div>
       <template #footer><ElButton :disabled="saving" @click="dialog = false">取消</ElButton><ElButton type="primary" :loading="saving" @click="saveGroup">保存</ElButton></template>
     </ElDialog>
 </template>

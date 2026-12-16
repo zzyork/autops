@@ -1,5 +1,5 @@
 import { checkSSHIdentity } from '@/api/ssh_identities'
-import { HttpError, RequestCancelledError, SSHIdentityRequiredError } from '@/api/http'
+import { HttpError, RequestCancelledError, SSHConnectionFailedError, SSHIdentityRequiredError } from '@/api/http'
 import type { SSHIdentityChallenge, SSHIdentityOptions, SSHIdentityTarget } from '@/types/sshIdentity'
 
 type IdentityPrompt = (challenge: SSHIdentityChallenge, options: SSHIdentityOptions) => Promise<void>
@@ -27,19 +27,27 @@ export function assertSSHRequestCurrent(options: SSHIdentityOptions) {
 export function ensureSSHIdentities(targets: SSHIdentityTarget[], options: SSHIdentityOptions = {}): Promise<void> {
   const selected = targets.map((target) => ({ ...target }))
   const execute = async () => {
-    const checked = new Set<string>()
+    const processed = new Set<string>()
     for (const target of selected) {
       const key = `${target.target_type}:${target.target_id}:${target.version ?? ''}`
-      if (checked.has(key)) continue
-      while (true) {
+      if (processed.has(key)) continue
+      try {
+        while (true) {
+          assertSSHRequestCurrent(options)
+          const result = await checkSSHIdentity(target, options.signal)
+          assertSSHRequestCurrent(options)
+          if (result.trusted) break
+          if (!promptIdentity) throw new HttpError()
+          await promptIdentity(result.challenge, options)
+        }
+      } catch (error) {
         assertSSHRequestCurrent(options)
-        const result = await checkSSHIdentity(target, options.signal)
-        assertSSHRequestCurrent(options)
-        if (result.trusted) break
-        if (!promptIdentity) throw new HttpError()
-        await promptIdentity(result.challenge, options)
+        if (!options.onInspectionConnectionFailure || !(error instanceof SSHConnectionFailedError)
+          || target.target_type !== 'host' || error.target.target_type !== 'host'
+          || error.target.target_id !== target.target_id) throw error
+        options.onInspectionConnectionFailure(target.target_id)
       }
-      checked.add(key)
+      processed.add(key)
     }
   }
   // 多入口共用一个确认弹窗；每个调用保留自己的取消和失效边界。

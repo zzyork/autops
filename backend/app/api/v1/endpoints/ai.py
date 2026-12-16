@@ -487,6 +487,11 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
         proposal = session.get(AIProposal, str(proposal_id))
         if proposal is None or proposal.session_id != conversation.id:
             raise HTTPException(404, "计划不存在")
+        failed_ids = set(data.ssh_failed_host_ids)
+        if failed_ids and (not data.approve or proposal.kind != "inspection"
+                           or len(failed_ids) != len(data.ssh_failed_host_ids)
+                           or not failed_ids.issubset(host["id"] for host in proposal.hosts)):
+            raise HTTPException(422, "连接失败的主机必须属于本次确认的巡检计划")
         agent_tasks = request.app.state.agent_tasks
         if proposal.status == ("confirmed" if data.approve else "cancelled"):
             return conversation
@@ -531,6 +536,8 @@ def decide(session_id: UUID, proposal_id: UUID, data: DecisionInput, request: Re
         def link(task):
             if cancelled.is_set():
                 raise HTTPException(409, "请求已取消")
+            if failed_ids:
+                request.app.state.inspections.record_preflight_failures(task, failed_ids)
             proposal.status = "confirmed"
             proposal.task_id = task.id
             if waiting_task_id is not None:

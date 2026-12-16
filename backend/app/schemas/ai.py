@@ -104,6 +104,7 @@ class BranchInput(Input):
 class DecisionInput(Input):
     approve: bool
     operation_id: UUID | None = None
+    ssh_failed_host_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(default_factory=list, max_length=32)
 
 
 class OperationRegistration(BaseModel):

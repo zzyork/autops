@@ -1,7 +1,7 @@
 import type { ChatProgressStage, ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary, SessionUpdate } from '@/types/ai'
 import { MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS } from '@/types/ai'
 import { get, HttpError, request, streamRequest } from './http'
-import { assertSSHRequestCurrent, rememberSSHOperation, withSSHIdentities } from './sshIdentity'
+import { assertSSHRequestCurrent, ensureSSHIdentities, rememberSSHOperation, withSSHIdentities } from './sshIdentity'
 import type { SSHIdentityOptions } from '@/types/sshIdentity'
 import type { PageResponse } from '@/types/api'
 
@@ -149,15 +149,20 @@ export async function withRegisteredOperation<T>(sessionId: string, submit: (ope
 }
 
 export async function decideProposal(sessionId: string, proposalId: string, approve: boolean, options: RegisteredOperationOptions = {}) {
+  const failedHostIds: number[] = []
   const execute = () => withRegisteredOperation(sessionId, async (operationId) =>
     chatSession(await request<unknown>(`${sessionPath(sessionId)}/proposals/${encodeURIComponent(proposalId)}/decision`, {
-      method: 'POST', body: { approve, operation_id: operationId }, timeoutMs: 120000, signal: options.signal,
+      method: 'POST', timeoutMs: 120000, signal: options.signal,
+      body: { approve, operation_id: operationId, ssh_failed_host_ids: failedHostIds.length ? failedHostIds : undefined },
     })), options)
   if (!approve) return execute()
   const session = await getSession(sessionId, options.signal)
   const proposal = session.proposals.find((item) => item.id === proposalId)
   if (!proposal) throw new HttpError()
-  const result = await withSSHIdentities(proposal.hosts.map((host) => ({ target_type: 'host', target_id: host.id, version: host.version })), execute, options)
+  const targets = proposal.hosts.map(host => ({ target_type: 'host' as const, target_id: host.id, version: host.version }))
+  if (proposal.kind === 'operation') return withSSHIdentities(targets, execute, options)
+  await ensureSSHIdentities(targets, { ...options, onInspectionConnectionFailure: id => failedHostIds.push(id) })
+  const result = await execute()
   const taskId = result.proposals.find((item) => item.id === proposalId)?.task_id
   if (taskId) rememberSSHOperation(taskId)
   return result

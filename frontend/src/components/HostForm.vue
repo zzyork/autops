@@ -20,7 +20,7 @@ export interface HostFormData {
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import {
-  ElAlert, ElInput, ElInputNumber, ElOption, ElRadioButton, ElRadioGroup, ElSelect,
+  ElAlert, ElButton, ElInput, ElInputNumber, ElOption, ElRadioButton, ElRadioGroup, ElSelect,
 } from 'element-plus'
 import FieldError from '@/components/FieldError.vue'
 import { vNativeFieldAria } from '@/components/formFeedback'
@@ -29,6 +29,7 @@ import type { Host, HostGroup, JumpHost, SSHKey } from '@/types/api'
 const form = defineModel<HostFormData>({ required: true })
 const props = defineProps<{
   groups: HostGroup[]
+  groupsLoaded: boolean
   disabled: boolean
   jumpHosts: JumpHost[]
   jumpHostsLoading: boolean
@@ -43,6 +44,9 @@ const props = defineProps<{
 const formId = useId()
 const retainPassword = computed(() => props.editingHost?.auth_type === 'password'
   && props.editingHost.has_password && !props.authChanged)
+
+const missingJumpHost = computed(() => props.jumpHostsLoaded && form.value.jump_host_id !== null
+  && !props.jumpHosts.some(item => item.id === form.value.jump_host_id))
 
 function fieldInvalid(field: keyof HostFormData): boolean {
   return field in props.errors
@@ -130,6 +134,9 @@ function fieldInvalid(field: keyof HostFormData): boolean {
         :aria-invalid="fieldInvalid('ssh_key_id') ? 'true' : undefined"
         :aria-describedby="errors.ssh_key_id ? `${formId}-key-error` : undefined"
       >
+        <template #label="{ label }">
+          {{ !sshKeysLoaded ? '未加载' : sshKeys.some(item => item.id === form.ssh_key_id) ? label : '原密钥已不存在' }}
+        </template>
         <ElOption
           v-for="key in sshKeys"
           :key="key.id"
@@ -160,6 +167,9 @@ function fieldInvalid(field: keyof HostFormData): boolean {
         :aria-invalid="fieldInvalid('jump_host_id') ? 'true' : undefined"
         :aria-describedby="errors.jump_host_id ? `${formId}-jump-error` : undefined"
       >
+        <template #label="{ label }">
+          {{ !jumpHostsLoaded ? '未加载' : missingJumpHost ? '原跳板机已不存在' : label }}
+        </template>
         <ElOption
           v-for="jumpHost in jumpHosts"
           :key="jumpHost.id"
@@ -167,6 +177,7 @@ function fieldInvalid(field: keyof HostFormData): boolean {
           :value="jumpHost.id"
         />
       </ElSelect>
+      <ElButton v-if="missingJumpHost" link type="primary" @click="form.jump_host_id = null">解除关联</ElButton>
       <FieldError :id="`${formId}-jump-error`" :message="errors.jump_host_id ?? ''" />
     </div>
   </div>
@@ -203,11 +214,15 @@ function fieldInvalid(field: keyof HostFormData): boolean {
         :id="`${formId}-group`"
         v-model="form.group_id"
         v-native-field-aria
+        :disabled="disabled || !groupsLoaded"
         placeholder="请选择分组"
         class="full-width"
         :aria-invalid="fieldInvalid('group_id') ? 'true' : undefined"
         :aria-describedby="errors.group_id ? `${formId}-group-error` : undefined"
       >
+        <template #label="{ label }">
+          {{ !groupsLoaded ? '未加载' : groups.some(item => item.id === form.group_id) ? label : '原分组已不存在' }}
+        </template>
         <ElOption v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
       </ElSelect>
       <FieldError :id="`${formId}-group-error`" :message="errors.group_id ?? ''" />

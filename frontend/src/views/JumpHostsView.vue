@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref, useId, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import {
   ElAlert, ElButton, ElDialog, ElEmpty, ElInput, ElInputNumber, ElLoading, ElMessageBox,
   ElOption, ElRadioButton, ElRadioGroup, ElSelect, ElTable, ElTableColumn,
@@ -9,11 +9,13 @@ import { listSSHKeys } from '@/api/ssh_keys'
 import TestStatus from '@/components/TestStatus.vue'
 import { useSSHConnectionTest } from '@/components/sshConnectionTest'
 import ListPagination from '@/components/ListPagination.vue'
+import { useAssetOptions } from '@/components/assetOptions'
+import AssetLoadError from '@/components/AssetLoadError.vue'
 import FieldError from '@/components/FieldError.vue'
 import { focusFormFeedback, vNativeFieldAria } from '@/components/formFeedback'
 import { useServerPagination } from '@/components/serverPagination'
 import { showSystemError } from '@/components/feedback'
-import type { AuthType, JumpHost, JumpHostInput, SSHKey } from '@/types/api'
+import type { AuthType, JumpHost, JumpHostInput } from '@/types/api'
 import '@/styles/assets.css'
 
 interface JumpHostForm {
@@ -29,11 +31,10 @@ interface JumpHostForm {
 
 const vLoading = ElLoading.directive
 const { items: jumpHosts, page, pageSize, total, loading, loadFailed, refresh: load, resetPage, invalidate } =
-  useServerPagination<JumpHost>((currentPage, size) => listJumpHostsPage(search.value.trim(), currentPage, size))
+  useServerPagination<JumpHost>((currentPage, size) => listJumpHostsPage(search.value.trim(), currentPage, size), { inlineError: true })
 const { testing, testConnection, isTestTarget, connectionTestDisplay, clearConnectionTest } = useSSHConnectionTest()
-const sshKeys = ref<SSHKey[]>([])
-const sshKeysLoading = ref(false)
-const sshKeysLoaded = ref(false)
+const { items: sshKeys, loading: sshKeysLoading, loaded: sshKeysLoaded, failed: keysFailed,
+  refresh: refreshSSHKeys } = useAssetOptions(listSSHKeys)
 const search = ref('')
 const opening = ref(false)
 const saving = ref(false)
@@ -73,26 +74,8 @@ watch(() => form.value.auth_type, (next, previous) => {
 }, { flush: 'sync' })
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
-let sshKeyRequest = 0
-async function refreshSSHKeys() {
-  const current = ++sshKeyRequest
-  sshKeysLoading.value = true
-  sshKeysLoaded.value = false
-  sshKeys.value = []
-  try {
-    const result = await listSSHKeys()
-    if (current === sshKeyRequest) {
-      sshKeys.value = result
-      sshKeysLoaded.value = true
-    }
-  } catch {
-    if (current === sshKeyRequest) {
-      showSystemError()
-    }
-  } finally {
-    if (current === sshKeyRequest) sshKeysLoading.value = false
-  }
-}
+const keysBlocked = computed(() => form.value.auth_type === 'key' && !sshKeysLoaded.value)
+
 function refresh() {
   clearTimeout(searchTimer)
   clearConnectionTest()
@@ -107,7 +90,6 @@ watch(search, () => {
 }, { flush: 'sync' })
 onUnmounted(() => {
   clearTimeout(searchTimer)
-  sshKeyRequest++
 })
 
 function openNew() {
@@ -141,7 +123,7 @@ async function openEdit(id: number) {
   }
 }
 
-function validate(): string | false {
+function validate(): string {
   const value = form.value
   invalidFields.value.clear()
   missingRequiredFields.value = false
@@ -156,8 +138,6 @@ function validate(): string | false {
     invalidFields.value.add('port')
     return '端口须在 1 到 65535 之间。'
   }
-  if (sshKeysLoading.value) return '密钥列表加载中。'
-  if (!sshKeysLoaded.value) return false
   if (value.auth_type === 'key' && value.ssh_key_id === null) {
     invalidFields.value.add('ssh_key_id')
     return editing.value?.auth_type === 'key' && editing.value.ssh_key_id === null
@@ -165,7 +145,7 @@ function validate(): string | false {
   }
   if (value.auth_type === 'key' && !sshKeys.value.some((item) => item.id === value.ssh_key_id)) {
     invalidFields.value.add('ssh_key_id')
-    return false
+    return '原密钥已不存在，请重新选择。'
   }
   if (value.auth_type === 'password' && !value.password &&
     !(editing.value?.auth_type === 'password' && editing.value.has_password && !authChanged.value)) {
@@ -181,8 +161,8 @@ function validate(): string | false {
 }
 
 async function save() {
+  if (saving.value || keysBlocked.value) return
   const validation = validate()
-  if (validation === false) { dialogError.value = ''; showSystemError(); return }
   if (validation) { dialogError.value = validation; focusFormFeedback(formRoot.value); return }
   const value = form.value
   const previous = editing.value
@@ -242,10 +222,11 @@ function startJumpHostConnectionTest(item: JumpHost) {
 <template>
     <main class="console-main">
       <section class="ui-panel" aria-label="跳板机列表">
-        <div class="ui-toolbar"><ElButton type="primary" @click="openNew">新增跳板机</ElButton><div class="ui-toolbar-right"><ElInput v-model="search" clearable placeholder="搜索名称或地址" aria-label="搜索跳板机名称或地址" class="ui-search" /><ElButton :loading="loading" @click="refresh">刷新</ElButton></div></div>
+        <div class="ui-toolbar"><ElButton type="primary" @click="openNew">新增跳板机</ElButton><div class="ui-toolbar-right"><ElInput v-model="search" clearable placeholder="搜索名称或地址" aria-label="搜索跳板机名称或地址" class="ui-search" /><ElButton data-recovery-focus :loading="loading" @click="refresh">刷新</ElButton></div></div>
         <ElAlert v-if="localError" :title="localError" type="error" :closable="false" show-icon class="ui-page-alert" />
-        <div class="ui-table-wrap">
-          <ElTable v-loading="loading || opening" :data="jumpHosts" row-key="id" class="ui-table" :empty-text="loadFailed ? '' : loading ? '加载中' : '暂无跳板机'">
+        <AssetLoadError v-if="loadFailed" class="list-error" :retry="refresh" />
+        <div v-else class="ui-table-wrap">
+          <ElTable v-loading="loading || opening" :data="jumpHosts" row-key="id" class="ui-table" :empty-text="loading ? '加载中' : '暂无跳板机'">
             <ElTableColumn label="跳板机" min-width="200"><template #default="{ row }"><div class="ui-item-title">{{ row.name }}</div><div class="ui-item-secondary">{{ row.address }}</div></template></ElTableColumn>
             <ElTableColumn label="登录" min-width="150"><template #default="{ row }"><div>{{ row.username }} · {{ row.port }}</div><div class="ui-item-secondary">{{ row.auth_type === 'key' ? '密钥认证' : '密码认证' }}</div></template></ElTableColumn>
             <ElTableColumn prop="host_count" label="关联主机" width="100" />
@@ -276,13 +257,13 @@ function startJumpHostConnectionTest(item: JumpHost) {
           </ElTable>
         </div>
         <ElEmpty v-if="!loading && !loadFailed && !jumpHosts.length" :description="search ? '暂无符合条件的跳板机' : '暂无跳板机，请新增跳板机'" class="ui-empty"><ElButton v-if="!search" type="primary" plain @click="openNew">新增跳板机</ElButton></ElEmpty>
-        <ListPagination v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading && !loadFailed" :disabled="loading || loadFailed" />
+        <ListPagination v-if="!loadFailed" v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading" :disabled="loading" />
       </section>
     </main>
 
     <ElDialog v-model="dialog" align-center :title="editing ? '编辑跳板机' : '新增跳板机'" width="min(var(--ui-dialog-width), calc(100vw - 32px))" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <div ref="formRoot" class="ui-form">
-        <ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" show-icon data-form-error tabindex="-1" />
+        <AssetLoadError v-if="keysFailed && form.auth_type === 'key'" label="SSH 密钥" :retry="refreshSSHKeys" />
         <div class="form-section-title">基本信息</div>
         <div class="field-grid">
           <div class="field" :class="{ 'is-error': invalidFields.has('name') }"><label :for="`${formId}-name`">跳板机名称 <em>*</em></label><ElInput :id="`${formId}-name`" v-model="form.name" maxlength="100" :aria-invalid="invalidFields.has('name') ? 'true' : undefined" :aria-describedby="fieldMessage('name') ? `${formId}-name-error` : undefined" /><FieldError :id="`${formId}-name-error`" :message="fieldMessage('name')" /></div>
@@ -295,10 +276,28 @@ function startJumpHostConnectionTest(item: JumpHost) {
         </div>
         <div class="field"><span>认证方式</span><ElRadioGroup v-model="form.auth_type" aria-label="跳板机认证方式"><ElRadioButton value="password">密码</ElRadioButton><ElRadioButton value="key">SSH 密钥</ElRadioButton></ElRadioGroup></div>
         <div v-if="form.auth_type === 'password'" class="field" :class="{ 'is-error': invalidFields.has('password') }"><label :for="`${formId}-password`">密码 <em v-if="!editing || editing.auth_type !== 'password' || !editing.has_password || authChanged || (form.address.trim() !== editing.address || form.username.trim() !== editing.username || form.port !== editing.port)">*</em></label><ElInput :id="`${formId}-password`" v-model="form.password" type="password" show-password autocomplete="new-password" :placeholder="editing?.auth_type === 'password' && editing.has_password && !authChanged ? '连接信息不变时留空保留原密码' : '请输入密码'" :aria-invalid="invalidFields.has('password') ? 'true' : undefined" :aria-describedby="fieldMessage('password') ? `${formId}-password-error` : undefined" /><FieldError :id="`${formId}-password-error`" :message="fieldMessage('password')" /></div>
-        <template v-else><div class="field" :class="{ 'is-error': invalidFields.has('ssh_key_id') }"><label :for="`${formId}-key`">SSH 密钥 <em>*</em></label><ElSelect :id="`${formId}-key`" v-model="form.ssh_key_id" v-native-field-aria :disabled="sshKeysLoading || !sshKeysLoaded" :placeholder="sshKeysLoading ? '加载中' : '请选择密钥'" class="full-width" :aria-invalid="invalidFields.has('ssh_key_id') ? 'true' : undefined" :aria-describedby="fieldMessage('ssh_key_id') ? `${formId}-key-error` : undefined"><ElOption v-for="key in sshKeys" :key="key.id" :label="`${key.name} · ${key.key_type} · ${key.fingerprint}`" :value="key.id" /></ElSelect><FieldError :id="`${formId}-key-error`" :message="fieldMessage('ssh_key_id')" /></div><ElAlert v-if="editing?.auth_type === 'key' && editing.ssh_key_id === null && form.ssh_key_id === null" title="旧记录尚未关联密钥，请先导入并选择 SSH 密钥。" type="warning" :closable="false" show-icon /><RouterLink to="/assets/ssh-keys">管理 SSH 密钥</RouterLink></template>
+        <template v-else>
+          <div class="field" :class="{ 'is-error': invalidFields.has('ssh_key_id') }">
+            <label :for="`${formId}-key`">SSH 密钥 <em>*</em></label>
+            <ElSelect :id="`${formId}-key`" v-model="form.ssh_key_id"
+              v-native-field-aria :disabled="sshKeysLoading || !sshKeysLoaded"
+              :placeholder="sshKeysLoading ? '加载中' : '请选择密钥'" class="full-width"
+              :aria-invalid="invalidFields.has('ssh_key_id') ? 'true' : undefined"
+              :aria-describedby="fieldMessage('ssh_key_id') ? `${formId}-key-error` : undefined"
+            >
+              <template #label="{ label }">
+                {{ !sshKeysLoaded ? '未加载' : sshKeys.some(item => item.id === form.ssh_key_id) ? label : '原密钥已不存在' }}
+              </template>
+              <ElOption v-for="key in sshKeys" :key="key.id" :label="`${key.name} · ${key.key_type} · ${key.fingerprint}`" :value="key.id" />
+            </ElSelect>
+            <FieldError :id="`${formId}-key-error`" :message="fieldMessage('ssh_key_id')" />
+          </div>
+          <ElAlert v-if="editing?.auth_type === 'key' && editing.ssh_key_id === null && form.ssh_key_id === null" title="旧记录尚未关联密钥，请先导入并选择 SSH 密钥。" type="warning" :closable="false" show-icon />
+          <RouterLink to="/assets/ssh-keys">管理 SSH 密钥</RouterLink>
+        </template>
         <label class="field"><span>备注</span><ElInput v-model="form.remark" type="textarea" :rows="3" maxlength="2000" placeholder="可选" /></label>
       </div>
-      <template #footer><ElButton :disabled="saving" @click="dialog = false">取消</ElButton><ElButton type="primary" :loading="saving" @click="save">保存</ElButton></template>
+      <template #footer><ElButton :disabled="saving" @click="dialog = false">取消</ElButton><ElButton type="primary" :loading="saving" :disabled="keysBlocked" @click="save">保存</ElButton></template>
     </ElDialog>
 </template>
 

@@ -31,6 +31,7 @@ const INSPECTION_FAILURE_REASONS = new Map<string, string>([
   ['interrupted', '巡检执行已中断'],
   ['asset_changed', '巡检期间主机或连接资产信息发生变更'],
   ['host_key_required', 'SSH 服务器身份尚未确认'],
+  ['ssh_preflight_failed', '未能建立巡检连接，本次检查已跳过'],
   ['not_executed', '巡检流程已结束，该检查未执行'],
 ])
 

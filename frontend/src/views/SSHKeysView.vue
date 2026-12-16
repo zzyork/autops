@@ -26,13 +26,14 @@ import { showSystemError } from "@/components/feedback";
 import FieldError from "@/components/FieldError.vue";
 import { focusFormFeedback } from "@/components/formFeedback";
 import ListPagination from "@/components/ListPagination.vue";
+import AssetLoadError from "@/components/AssetLoadError.vue";
 import { useServerPagination } from "@/components/serverPagination";
 import type { SSHKey, SSHKeySummary, SSHKeyReferences, SSHKeyUpdateInput } from "@/types/api";
 import "@/styles/assets.css";
 
 const vLoading = ElLoading.directive;
 const { items: keys, page, pageSize, total, loading, loadFailed, refresh: load, resetPage, invalidate } =
-  useServerPagination<SSHKeySummary>((currentPage, size) => listSSHKeysPage(search.value.trim(), currentPage, size));
+  useServerPagination<SSHKeySummary>((currentPage, size) => listSSHKeysPage(search.value.trim(), currentPage, size), { inlineError: true });
 const search = ref("");
 const opening = ref(false);
 const saving = ref(false);
@@ -505,16 +506,17 @@ function dateLabel(value: string) {
               placeholder="搜索密钥名称"
               aria-label="搜索密钥名称"
               class="ui-search"
-            /><ElButton :loading="loading" @click="refresh">刷新</ElButton>
+            /><ElButton data-recovery-focus :loading="loading" @click="refresh">刷新</ElButton>
           </div>
         </div>
-        <div class="ui-table-wrap">
+        <AssetLoadError v-if="loadFailed" class="list-error" :retry="refresh" />
+        <div v-else class="ui-table-wrap">
           <ElTable
             v-loading="loading || opening"
             :data="keys"
             row-key="id"
             class="ui-table"
-            :empty-text="loadFailed ? '' : loading ? '加载中' : '暂无 SSH 密钥'"
+            :empty-text="loading ? '加载中' : '暂无 SSH 密钥'"
           >
             <ElTableColumn label="密钥名称" min-width="170"
               ><template #default="{ row }"
@@ -594,7 +596,7 @@ function dateLabel(value: string) {
             >新增密钥</ElButton
           ></ElEmpty
         >
-        <ListPagination v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading && !loadFailed" :disabled="loading || loadFailed" />
+        <ListPagination v-if="!loadFailed" v-model:page="page" v-model:page-size="pageSize" :total="total" :total-known="!loading" :disabled="loading" />
       </section>
     </main>
 

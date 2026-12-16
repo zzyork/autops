@@ -5,7 +5,7 @@ import type { PageResponse } from '@/types/api'
 
 export function useServerPagination<T>(
   loader: (page: number, pageSize: number) => Promise<PageResponse<T>>,
-  initial?: { page: number; pageSize: number },
+  initial?: { page?: number; pageSize?: number; inlineError?: boolean },
 ) {
   const items = shallowRef<T[]>([])
   const page = ref(initial?.page ?? 1)
@@ -43,7 +43,7 @@ export function useServerPagination<T>(
     } catch (error) {
       if (!active || current !== requestId) return
       loadFailed.value = true
-      showRequestError(error)
+      if (!initial?.inlineError) showRequestError(error)
     } finally {
       if (active && current === requestId) loading.value = false
     }

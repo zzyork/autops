@@ -2,7 +2,7 @@
 import { onUnmounted, ref, shallowRef } from 'vue'
 import { ElAlert, ElButton, ElCheckbox, ElDialog } from 'element-plus'
 import { trustSSHIdentity } from '@/api/ssh_identities'
-import { RequestCancelledError } from '@/api/http'
+import { RequestCancelledError, SSHConnectionFailedError } from '@/api/http'
 import { showRequestError } from '@/components/feedback'
 import { assertSSHRequestCurrent, registerSSHIdentityPrompt } from '@/api/sshIdentity'
 import type { SSHIdentityChallenge, SSHIdentityOptions } from '@/types/sshIdentity'
@@ -58,8 +58,13 @@ async function confirm() {
     finish()
   } catch (error) {
     if (pending !== current) return
-    if (error instanceof RequestCancelledError) finish(error)
-    else { verified.value = false; showRequestError(error) }
+    if (error instanceof RequestCancelledError
+      || (current.options.onInspectionConnectionFailure && error instanceof SSHConnectionFailedError)) {
+      finish(error)
+    } else {
+      verified.value = false
+      showRequestError(error)
+    }
   } finally { saving.value = false }
 }
 onUnmounted(() => { unregister(); settle(new RequestCancelledError()) })

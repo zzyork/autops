@@ -38,6 +38,25 @@ class InspectionManager:
             repository.interrupt_unfinished(session)
         self.executor = ThreadPoolExecutor(max_workers=MAX_INSPECTION_WORKERS, thread_name_prefix="inspection")
 
+    @staticmethod
+    def record_preflight_failures(task: InspectionTask, failed_ids: set[int]) -> None:
+        # 和计划确认一起提交，避免已知失败的主机再次发起 SSH 连接。
+        now = utc_now()
+        for host in task.hosts:
+            if host.host_id not in failed_ids:
+                continue
+            host.status = "failed"
+            host.failure_code = "ssh_preflight_failed"
+            host.finished_at = now
+            for check in host.checks:
+                check.status = "skipped"
+                check.error_code = host.failure_code
+                check.finished_at = now
+        task.completed_hosts = task.failed_hosts = len(failed_ids)
+        if task.failed_hosts == task.host_count:
+            task.status = "failed"
+            task.finished_at = now
+
     def start(self, session: Session, data: InspectionInput, config: InspectionConfig,
               before_commit: Callable[[InspectionTask], None] | None = None,
               cancel: threading.Event | None = None) -> InspectionTask:
@@ -62,7 +81,6 @@ class InspectionManager:
                               "group_name": repository.get_group_name(session, asset.group_id),
                               "asset_snapshot": plan.snapshot})
         host_ids = {item.id for item in data.hosts}
-        notify_completed = False
         unsubmitted_run_ids = []
         unsubmitted_host_ids: set[int] = set()
         with self.lock:
@@ -71,16 +89,18 @@ class InspectionManager:
             if self.active & host_ids:
                 raise HTTPException(409, "所选主机已有巡检正在执行")
             task = repository.create_task(session, data, snapshots, config, before_commit)
-            self.active.update(host_ids)
+            queued = [host for host in task.hosts if host.status == "queued"]
+            notify_completed = task.status in repository.TERMINAL
+            self.active.update(host.host_id for host in queued)
             cancel = cancel if cancel is not None else threading.Event()
             # 调度本身占一个计数，直到完成回调交接后才释放，避免活动状态出现空档。
-            self.tasks[task.id] = (cancel, len(task.hosts) + 1)
-            for index, host in enumerate(task.hosts):
+            self.tasks[task.id] = (cancel, len(queued) + 1)
+            for index, host in enumerate(queued):
                 try:
                     self.executor.submit(self._run_host, task.id, host.id, host.host_id, cancel)
                 except Exception as exc:
                     logger.error("Inspection task %s dispatch failed: %s", task.id, type(exc).__name__)
-                    unsubmitted = task.hosts[index:]
+                    unsubmitted = queued[index:]
                     task_id = task.id
                     unsubmitted_run_ids = [item.id for item in unsubmitted]
                     unsubmitted_host_ids = {item.host_id for item in unsubmitted}
