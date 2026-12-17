@@ -7,8 +7,9 @@ import ChatReasoningPanel from '@/components/ChatReasoningPanel.vue'
 import type { ChatMessage } from '@/types/ai'
 
 const props = defineProps<{
-  message: Pick<ChatMessage, 'role' | 'content'> & Partial<Pick<ChatMessage, 'id' | 'status'>>
+  message: Pick<ChatMessage, 'role' | 'content' | 'attachments'> & Partial<Pick<ChatMessage, 'id' | 'status' | 'task_result'>>
   resultConfirmed?: boolean
+  accepted?: boolean
   actionsDisabled?: boolean
   readOnly?: boolean
   retryable?: boolean
@@ -19,6 +20,15 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ edit: []; retry: []; branch: [] }>()
 const slots = useSlots()
+const messageStatus = computed(() => {
+  const { status, task_result: result } = props.message
+  if (!status || status === 'completed' || props.accepted || result === 'accepted') return ''
+  if (result === 'cancelled') return '已取消'
+  if (result === 'interrupted' || status === 'interrupted') return '已中断'
+  if (result === 'has_results') return '已取得检查结果，答复未完成'
+  if (result === 'failed') return '任务未完成'
+  return props.resultConfirmed ? '发送失败' : '发送状态待确认'
+})
 const editAction = ref<InstanceType<typeof ChatMessageActionButton> | null>(null)
 const copyState = ref<'idle' | 'copying' | 'copied' | 'failed' | 'unavailable'>('idle')
 const copyFeedback = computed(() => {
@@ -65,17 +75,18 @@ async function copy(): Promise<void> {
     <span class="ai-message-role">
       {{ message.role === 'user' ? '你' : '助手' }}
       <ElTag
-        v-if="message.status && message.status !== 'completed'"
+        v-if="messageStatus"
         type="info"
         size="small"
         class="ui-execution-status"
-        :data-execution-state="message.status === 'interrupted' || resultConfirmed ? 'incomplete' : undefined"
+        :data-execution-state="message.task_result || message.status === 'interrupted' || resultConfirmed ? 'incomplete' : undefined"
       >
-        <template v-if="message.status === 'interrupted'">已中断</template>
-        <template v-else-if="resultConfirmed">发送失败</template>
-        <template v-else>发送状态待确认</template>
+        {{ messageStatus }}
       </ElTag>
     </span>
+    <ul v-if="message.attachments?.length" class="ai-sent-files" aria-label="消息附件">
+      <li v-for="(file, index) in message.attachments" :key="index">{{ file.name }} · {{ Math.ceil(file.size / 1024).toLocaleString() }} KiB</li>
+    </ul>
     <slot v-if="editing" name="editor" />
     <template v-else>
       <ChatReasoningPanel v-if="message.role === 'assistant'"

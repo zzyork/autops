@@ -50,6 +50,13 @@ class AISession(Base):
     proposals: Mapped[list["AIProposal"]] = relationship(cascade="all, delete-orphan", order_by="AIProposal.id")
     tool_history: Mapped[list["AIToolHistory"]] = relationship(cascade="all, delete-orphan", order_by="AIToolHistory.id")
 
+    agent_sends: Mapped[list["AIAgentTask"]] = relationship(
+        viewonly=True, primaryjoin="and_(AISession.id == AIAgentTask.session_id, AIAgentTask.mode == 'send')")
+
+    unfinished_regenerations: Mapped[list["AIAgentTask"]] = relationship(
+        viewonly=True, primaryjoin="and_(AISession.id == AIAgentTask.session_id, AIAgentTask.mode == 'regenerate', "
+                                  "AIAgentTask.status.in_(('cancelled', 'failed')))", order_by="AIAgentTask.created_at")
+
     @property
     def inspection_tasks(self) -> list[dict[str, str]]:
         return [{"task_id": entry.result["task_id"], "name": entry.arguments["name"],
@@ -83,6 +90,19 @@ class AIMessage(Base):
     status: Mapped[str] = mapped_column(default="completed")
     in_flight: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    attachments: Mapped[list["AIMessageAttachment"]] = relationship(
+        cascade="all, delete-orphan", order_by="AIMessageAttachment.id", lazy="selectin")
+
+
+class AIMessageAttachment(Base):
+    __tablename__ = "ai_message_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("ai_messages.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str]
+    size: Mapped[int]
+    media_type: Mapped[str]
+    encrypted: Mapped[bytes] = mapped_column(deferred=True)
 
 
 class AIProposal(Base):

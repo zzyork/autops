@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, useId, useTemplateRef, watch } from 'vue'
-import { ElButton, ElInput, ElMessageBox } from 'element-plus'
+import { ElButton, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { useChatAttachments } from '@/components/chatAttachments'
 import ChatMessageItem from '@/components/ChatMessageItem.vue'
+import ChatMessageActionButton from '@/components/ChatMessageActionButton.vue'
+import ChatInvestigation from '@/components/ChatInvestigation.vue'
+import { useAgentTask } from '@/components/useAgentTask'
 import ChatMessageEditor from '@/components/ChatMessageEditor.vue'
 import ChatProposalCard from '@/components/ChatProposalCard.vue'
 import ChatOperationCard from '@/components/ChatOperationCard.vue'
 import ChatTaskCard from '@/components/ChatTaskCard.vue'
 import ChatInspectionDownloads from '@/components/ChatInspectionDownloads.vue'
 import { useChatInspections } from '@/components/chatInspections'
-import FieldError from '@/components/FieldError.vue'
 import { focusFormFeedback } from '@/components/formFeedback'
 import ChatSessionList from '@/components/ChatSessionList.vue'
 import ChatArchiveDialog from '@/components/ChatArchiveDialog.vue'
@@ -16,9 +19,11 @@ import { workspaceVisibleKey } from '@/components/workspace'
 import { createMessageBranch, createSession, decideProposal, deleteSession, getFeatureModels, getSession, getSessionActivity, listConnections, listSessions, regenerateMessage, sendMessage, stopSession, updateSession, withRegisteredOperation } from '@/api/ai'
 import { RequestCancelledError, SSHConnectionFailedError } from '@/api/http'
 import { showRequestError } from '@/components/feedback'
-import type { ArchivedSession, ChatMessage, ChatProgressStage, ChatSession, FeatureModelsConfig, ModelConnection, SessionActivity, SessionSummary, SessionUpdate } from '@/types/ai'
+import type { ArchivedSession, ChatMessage, ChatSession, FeatureModelsConfig, ModelConnection, SessionActivity, SessionSummary, SessionUpdate } from '@/types/ai'
 import '@/styles/ai.css'
 
+// 正式路由为新提交启用持久任务，已有消息与计划按原归属展示和处理。
+const props = defineProps<{ persistentTasks?: boolean }>()
 const connections = ref<ModelConnection[]>([])
 const connectionsLoaded = ref(false)
 const connectionsLoading = ref(false)
@@ -29,6 +34,11 @@ const sessionsFailed = shallowRef(false)
 const managing = shallowRef(false)
 const archiveOpen = shallowRef(false)
 const sessionList = useTemplateRef('sessionList')
+const sessionsId = useId()
+const sessionsCollapsed = shallowRef(false)
+const actionsOpen = shallowRef(false)
+let actionsTrigger: HTMLElement | null = null
+let searchAfterClose = false
 const restoreButton = useTemplateRef('restoreButton')
 const ordinarySessions = computed(() => sessions.value.filter((item) => item.archived_at === null).sort((a, b) => {
   if (a.pinned_at && b.pinned_at) return Date.parse(b.pinned_at) - Date.parse(a.pinned_at)
@@ -39,6 +49,7 @@ const archivedSessions = computed(() => sessions.value
   .filter((item): item is ArchivedSession => item.archived_at !== null)
   .sort((a, b) => Date.parse(b.archived_at) - Date.parse(a.archived_at)))
 const selectedId = ref<string | null>(null)
+const { attachments, reading, picker, choose, addFiles, removeFile, bindNewSession, clearFiles } = useChatAttachments(selectedId)
 const detail = ref<ChatSession | null>(null)
 const selectedSession = computed(() => detail.value ?? sessions.value.find((item) => item.id === selectedId.value))
 const archived = computed(() => !!selectedSession.value?.archived_at)
@@ -47,14 +58,12 @@ const detailLoading = ref(false)
 const detailRefreshing = computed(() => detailLoading.value && detail.value !== null)
 const input = ref('')
 const inputError = ref('')
-const inputInvalid = ref(false)
 type PendingReply = {
   history: ChatSession
   content: string
   sourceId?: string
   text: string
   reasoning: string
-  stage: ChatProgressStage | null
   controller: AbortController
   registration?: Promise<string>
   stopped: boolean
@@ -68,9 +77,8 @@ const editingMessage = ref<ChatMessage | null>(null)
 const showHistory = computed(() => detail.value !== null && detail.value.id === selectedId.value
   && (detailLoaded.value || detailRefreshing.value || editingMessage.value !== null))
 const editDraft = ref('')
-const regeneratingMessageId = computed(() => reply.value?.sourceId)
 const regenerationError = ref('')
-const branchError = ref('')
+const branchNeedsRefresh = ref(false)
 const decisionError = shallowRef<{ proposalId: string; message: string } | null>(null)
 const decidingKind = shallowRef<'inspection' | 'operation' | null>(null)
 const operationDialogId = shallowRef<string | null>(null)
@@ -80,9 +88,58 @@ const autoOpenedOperations = new Set<string>()
 const branchOrigin = ref<{ id: string; sourceId: string; sourceTitle: string } | null>(null)
 // 离开正在重新生成的会话时，编辑草稿保留到替换成功或用户取消。
 const pendingEdits = new Map<string, { message: ChatMessage; draft: string }>()
-const preservedDrafts = new Map<string, string>()
+const preservedDrafts = new Map<string | null, string>()
+const readingPositions = new Map<string, number>()
 const visible = inject(workspaceVisibleKey, ref(true))
 const pageVisible = ref(!document.hidden)
+const { task, activeTask, reasoning, draftAnswer, submitting, checking, failed: taskFailed,
+  failure: taskFailure, submit: submitTask, reload: reloadTask } = useAgentTask(
+  () => visible.value && pageVisible.value && !archived.value ? selectedId.value : null,
+  (id) => {
+    if (selectedId.value !== id) return
+    void loadActivity(true)
+    void loadSessions()
+  },
+  ({ action, regenerate }) => {
+    if (action === 'create' && regenerate === false) clearFiles(selectedId.value)
+    if (action === 'inputs' || action === 'supplements' || (action === 'create' && regenerate === false)) {
+      input.value = ''
+      if (selectedId.value) preservedDrafts.delete(selectedId.value)
+    }
+    if (action === 'create') clearSubmittedEdit()
+  },
+)
+// 重新生成期间只展示原问题之前的历史。新答案落库后，等详情包含该答案再切回完整历史。
+const replacement = computed(() => {
+  const current = task.value
+  const history = detail.value
+  if (!current || !history || current.session_id !== history.id || current.mode !== 'regenerate') return
+  if (activeTask.value || (current.status === 'completed' && current.answer_message_id
+    && !history.messages.some(message => message.id === current.answer_message_id))) return current
+})
+const regeneratingMessageId = computed(() => replacement.value?.trigger_message_id?.toString() ?? reply.value?.sourceId)
+watch(task, (current, previous) => {
+  if (!current || current.session_id !== selectedId.value) return
+  // 在其他标签页结束时，快照可能先于本页的会话详情更新。
+  if (current.status === 'completed' && current.answer_message_id && !previous && detailLoaded.value
+    && !detail.value?.messages.some(message => message.id === current.answer_message_id)) {
+    void loadActivity(true)
+  }
+  if (current.status !== 'failed' || !previous) return
+  if (previous.agent_task_id === current.agent_task_id && previous.status === 'failed') return
+  // 重答失败时原消息仍为已完成，消息行无法反映本次失败。
+  const source = detail.value?.messages.find(message => message.id === current.trigger_message_id?.toString())
+  if (source?.status === 'completed' || source?.attachments?.length) showRequestError()
+})
+const taskInput = computed(() => activeTask.value?.allowed_actions.includes('inputs') ? 'inputs'
+  : activeTask.value?.allowed_actions.includes('supplement') ? 'supplements' : null)
+function clearSubmittedEdit(): void {
+  editingMessage.value = null
+  editDraft.value = ''
+}
+function resumeTask() {
+  if (selectedId.value) void submitTask(selectedId.value, 'resume', { resource_limits: { max_active_seconds: null, max_total_tokens: null } })
+}
 const activity = ref<SessionActivity | null>(null)
 const activityFailed = ref(false)
 const activityLoading = ref(false)
@@ -103,15 +160,20 @@ const newChatConnection = computed(() => {
     : connections.value.find((item) => item.id === featureModels.value?.chat_connection_id)
 })
 const newChatAvailable = computed(() => !!newChatConnection.value)
-const interactionBusy = computed(() => !!operation.value || stopPending.value || managing.value)
-const navigationBusy = computed(() => !!foreground.value || stopPending.value || managing.value || (!!editingMessage.value && !reply.value))
-const running = computed(() => operation.value === 'send' || operation.value === 'decision' || stopPending.value || activity.value?.running === true)
+const interactionBusy = computed(() => reading.value || checking.value || !!operation.value || stopPending.value || managing.value || submitting.value)
+const navigationBusy = computed(() => reading.value || submitting.value || !!foreground.value || stopPending.value || managing.value || (!!editingMessage.value && !reply.value))
+const running = computed(() => !!activeTask.value || operation.value === 'send' || operation.value === 'decision' || stopPending.value || activity.value?.running === true)
 const stopping = computed(() => stopPending.value || reply.value?.stopped || stopRequested.value || activity.value?.stopping === true)
+const canStop = computed(() => {
+  if (activeTask.value) return !checking.value && !taskFailed.value && activeTask.value.allowed_actions.includes('stop')
+  return running.value && !activityFailed.value && !(activityLoading.value && task.value && !operation.value)
+})
 const messageResultConfirmed = ref(false)
-const sendDisabled = computed(() => archived.value || interactionBusy.value || running.value || (selectedId.value
+const sendDisabled = computed(() => archived.value || taskFailed.value || interactionBusy.value || running.value || (selectedId.value
   ? !detailLoaded.value || activity.value === null || activityFailed.value
   : !connectionsLoaded.value || connectionsLoading.value || !newChatAvailable.value))
 const historyActionsDisabled = computed(() => sendDisabled.value || !messageResultConfirmed.value)
+const attachmentDisabled = computed(() => sendDisabled.value || !!editingMessage.value || !!taskInput.value)
 const messageActionsDisabled = computed(() => historyActionsDisabled.value || editingMessage.value !== null)
 const editingSourceMissing = computed(() => editingMessage.value !== null && detail.value !== null
   && !detail.value.messages.some((message) => message.id === editingMessage.value?.id))
@@ -122,44 +184,66 @@ const messageRows = computed(() => {
   const messages = detail.value?.messages ?? []
   const index = messages.findIndex((message) => message.id === regeneratingMessageId.value)
   let displayed = index < 0 ? messages : messages.slice(0, index)
+  if (index >= 0 && replacement.value) {
+    displayed.push({ ...messages[index]!, content: replacement.value.goal })
+  }
   // 另一页面重新生成可能移除编辑目标，仍保留草稿与取消入口。
   if (editingSourceMissing.value && editingMessage.value && !regeneratingMessageId.value) {
     displayed = [...displayed, editingMessage.value]
   }
   let retryMessage: ChatMessage | undefined
-  const confirmedTasks = new Set(detail.value?.proposals
-    .filter((proposal) => proposal.kind === 'inspection' && proposal.status === 'confirmed')
-    .map((proposal) => proposal.task_id))
+  const confirmedTasks = new Set<string>()
+  const linked = new Map<string, string[]>()
+  const session = detail.value
+  for (const proposal of session?.proposals ?? []) {
+    if (proposal.kind !== 'inspection' || proposal.status !== 'confirmed' || !proposal.task_id) continue
+    confirmedTasks.add(proposal.task_id)
+    const owner = session?.proposal_message_ids[proposal.id]
+    if (owner) linked.set(owner, [...(linked.get(owner) ?? []), proposal.task_id])
+  }
   return displayed.map((message) => {
     if (message.role === 'user') retryMessage = message
     const taskId = message.inspection_download_task_id
     const downloadTaskId = message.role === 'assistant' && message.status === 'completed'
       && taskId && confirmedTasks.has(taskId) ? taskId : null
-    return { message, retryMessage, downloadTaskId }
+    const results = message.role === 'assistant' && retryMessage ? linked.get(retryMessage.id) : undefined
+    const retained = message.role === 'user' && message.id !== regeneratingMessageId.value && !archived.value
+      ? session?.retained_inspections?.[message.id]?.filter(id => confirmedTasks.has(id)) : undefined
+    return { message, retryMessage, downloadTaskId, inspectionIds: results ?? retained }
   })
 })
 const displayedProposals = computed(() => {
   const session = detail.value
   if (!session || operation.value === 'send') return []
-  if (archived.value) return session.proposals
+  // 有正式回复的巡检随消息展示，底部只承载尚未归入消息的任务与计划。
+  const inline = new Set(messageRows.value.flatMap(row => row.inspectionIds ?? []))
+  const proposals = session.proposals.filter(plan => !plan.task_id || !inline.has(plan.task_id))
+  if (archived.value) return proposals
+  const inProgress = activeTask.value ?? replacement.value
+  if (inProgress) return proposals.filter(plan => inProgress.proposal_ids.includes(plan.id))
   // 底部只展示最新回复的结果，避免历史计划继续占用当前确认入口。
   const messageId = messageRows.value.filter(({ message }) => message.role === 'assistant')
     .at(-1)?.retryMessage?.id
   if (!messageId) return []
-  return session.proposals.filter((proposal) => session.proposal_message_ids[proposal.id] === messageId)
+  if (task.value?.status === 'completed' && task.value.answer_message_id === session.messages.at(-1)?.id
+    && task.value.trigger_message_id?.toString() === messageId) {
+    return task.value.proposal_ids.flatMap(id => proposals.filter(p => p.id === id))
+  }
+  return proposals.filter((proposal) => session.proposal_message_ids[proposal.id] === messageId)
 })
 const inspections = useChatInspections(selectedId, () => {
   const tasks = new Map<string, boolean>()
   if (!showHistory.value) return tasks
-  for (const { downloadTaskId } of messageRows.value) {
-    if (downloadTaskId) tasks.set(downloadTaskId, false)
+  for (const { downloadTaskId, inspectionIds } of messageRows.value) {
+    for (const id of inspectionIds ?? []) tasks.set(id, true)
+    if (downloadTaskId && !tasks.has(downloadTaskId)) tasks.set(downloadTaskId, false)
   }
   for (const proposal of displayedProposals.value) {
     if (proposal.kind === 'inspection' && proposal.task_id) tasks.set(proposal.task_id, true)
   }
   return tasks
 })
-const autoOpenOperation = computed(() => archived.value || archiveOpen.value ? undefined : displayedProposals.value
+const autoOpenOperation = computed(() => archived.value || archiveOpen.value || actionsOpen.value ? undefined : displayedProposals.value
   .filter((proposal) => proposal.kind === 'operation' && proposal.status === 'pending').at(-1))
 const hasRunningOperation = computed(() => detail.value?.proposals.some((proposal) => proposal.kind === 'operation'
   && proposal.status === 'confirmed' && (proposal.execution?.status === 'queued' || proposal.execution?.status === 'running')) === true)
@@ -169,8 +253,9 @@ const archiveBlock = computed(() => {
   if (!detailLoaded.value || !activity.value || activityFailed.value) return '会话状态未确认'
   return ''
 })
-const proposalBusy = computed(() => navigationBusy.value || !detailLoaded.value || !archived.value && (
-  running.value || hasRunningOperation.value || stopping.value || !activity.value || activityFailed.value || operationRefreshFailed.value))
+const proposalBusy = computed(() => checking.value || navigationBusy.value || !detailLoaded.value || !archived.value && (
+  (running.value && !activeTask.value?.allowed_actions.includes('decision')) || submitting.value || taskFailed.value
+  || hasRunningOperation.value || stopping.value || !activity.value || activityFailed.value || operationRefreshFailed.value))
 let active = true
 let connectionSequence = 0
 let sessionsController: AbortController | null = null
@@ -191,18 +276,6 @@ let messageResultSequence = 0
 let conversationResizeObserver: ResizeObserver | undefined
 let conversationScrollTop = 0
 let restoreConversationScroll = false
-const progressLabels: Record<ChatProgressStage, string> = {
-  model: '模型正在生成内容…',
-  answer: '正在生成最终答复…',
-  query_assets: '正在查询资产…',
-  prepare_inspection: '正在准备巡检计划…',
-  execute_readonly: '正在执行只读检查…',
-  prepare_operation: '正在准备运维计划…',
-  read_inspection: '正在读取巡检结果…',
-  read_readonly: '正在读取只读检查结果…',
-  read_operation: '正在读取运维执行结果…',
-}
-const streamProgressText = computed(() => reply.value?.stage ? progressLabels[reply.value.stage] : undefined)
 
 function updateConversationScroll(): void {
   const element = conversation.value
@@ -291,6 +364,14 @@ async function refreshOperationDetail(id: string, signal: AbortSignal, isCurrent
   }
 }
 
+const needsRefresh = computed(() => taskFailed.value || activityFailed.value || operationRefreshFailed.value
+  || (regenerationError.value && !editingMessage.value))
+
+function refreshChat(): void {
+  if (taskFailed.value) reloadTask()
+  if (activityFailed.value || operationRefreshFailed.value || regenerationError.value) refreshOperationResults()
+}
+
 function refreshOperationResults(): void {
   operationRefreshFailed.value = false
   void loadActivity(true)
@@ -313,6 +394,11 @@ async function loadActivity(reloadDetail = false): Promise<void> {
     const result = await getSessionActivity(id, controller.signal)
     if (!isCurrent()) return
     const wasRunning = activity.value?.running === true
+    // 事件流和会话状态独立到达，后台已空闲时核对尚未收到终态的任务。
+    if (!result.running && activeTask.value && activeTask.value.status !== 'interrupted'
+      && !checking.value && !taskFailed.value && !submitting.value) {
+      reloadTask()
+    }
     activity.value = result
     activityFailed.value = false
     messageResultConfirmed.value = messageSequence === messageResultSequence
@@ -342,7 +428,7 @@ async function loadActivity(reloadDetail = false): Promise<void> {
 }
 
 async function stop(): Promise<void> {
-  if (archived.value || !running.value || stopping.value) return
+  if (archived.value || !canStop.value || stopping.value || submitting.value) return
   const id = selectedId.value
   if (!id) return
   const controller = new AbortController()
@@ -372,6 +458,7 @@ async function stop(): Promise<void> {
     activity.value = result
     activityFailed.value = false
     accepted = true
+    if (activeTask.value) reloadTask()
   } catch (error) {
     if (active && selectedId.value === id && !controller.signal.aborted) {
       activityFailed.value = true
@@ -395,8 +482,11 @@ watch([selectedId, visible, pageVisible], ([id, isVisible, isPageVisible], [prev
     transientReasoningByMessage.value.clear()
     const previous = previousId && replies.get(previousId)
     if (previous) previous.reasoning = ''
-    restoreConversationScroll = false
-    scrolledAway.value = false
+    expandedReportIds.clear()
+    const position = id ? readingPositions.get(id) : undefined
+    conversationScrollTop = position ?? 0
+    restoreConversationScroll = position !== undefined
+    scrolledAway.value = restoreConversationScroll
     decisionError.value = null
     operationDialogId.value = null
     operationDialogClosing.value = false
@@ -445,6 +535,7 @@ async function loadSessions(): Promise<void> {
   try {
     const result = await listSessions(controller.signal)
     if (!active || controller.signal.aborted) return
+    branchNeedsRefresh.value = false
     sessions.value = result
     const first = ordinarySessions.value[0]
     if (selectInitialSession && !selectedId.value && first) select(first.id)
@@ -502,9 +593,13 @@ watch([selectedId, detailLoaded, archived], ([id, loaded, readOnly]) => {
 
 function leaveReply(): void {
   const id = selectedId.value
-  if (!id || !reply.value) return
+  if (id) {
+    if (scrolledAway.value) readingPositions.set(id, conversationScrollTop)
+    else readingPositions.delete(id)
+  }
+  if (archived.value) return
   if (input.value) preservedDrafts.set(id, input.value)
-  if (editingMessage.value) {
+  if (id && editingMessage.value) {
     pendingEdits.set(id, { message: editingMessage.value, draft: editDraft.value })
     editingMessage.value = null
     editDraft.value = ''
@@ -517,8 +612,7 @@ function select(id: string) {
   selectedId.value = id
   input.value = ''
   inputError.value = ''
-  inputInvalid.value = false
-  branchError.value = ''
+  branchNeedsRefresh.value = false
   regenerationError.value = ''
   // 生成中的服务端历史可能已含当前问题；使用发送前快照，避免与临时消息重复。
   detail.value = reply.value?.history ?? null
@@ -531,7 +625,7 @@ function select(id: string) {
   }
 }
 function newChat() {
-  if (navigationBusy.value) return
+  if (navigationBusy.value || !selectedId.value) return
   leaveReply()
   clearConversation()
   void loadSessions()
@@ -544,10 +638,10 @@ function clearConversation(): void {
   detail.value = null
   detailLoaded.value = false
   detailLoading.value = false
-  input.value = ''
+  input.value = preservedDrafts.get(null) ?? ''
+  preservedDrafts.delete(null)
   inputError.value = ''
-  inputInvalid.value = false
-  branchError.value = ''
+  branchNeedsRefresh.value = false
   regenerationError.value = ''
   void loadConnections()
 }
@@ -568,7 +662,7 @@ function closeEditor(): void {
 
 function activateBranch(session: ChatSession, source: ChatSession): void {
   transientReasoningByMessage.value.clear()
-  preservedDrafts.set(source.id, input.value)
+  leaveReply()
   detailSequence++
   selectedId.value = session.id
   detail.value = session
@@ -576,7 +670,6 @@ function activateBranch(session: ChatSession, source: ChatSession): void {
   detailLoading.value = false
   input.value = ''
   inputError.value = ''
-  inputInvalid.value = false
   editingMessage.value = null
   editDraft.value = ''
   branchOrigin.value = { id: session.id, sourceId: source.id, sourceTitle: source.title }
@@ -589,7 +682,7 @@ async function fork(message: ChatMessage): Promise<void> {
   const source = detail.value
   if (!source || messageActionsDisabled.value) return
   const id = source.id
-  branchError.value = ''
+  branchNeedsRefresh.value = false
   invalidateMessageResult()
   foreground.value = 'branch'
   const controller = new AbortController()
@@ -600,7 +693,7 @@ async function fork(message: ChatMessage): Promise<void> {
     activateBranch(session, source)
   } catch (error) {
     if (active && selectedId.value === id && !controller.signal.aborted) {
-      branchError.value = '分支创建结果未确认，请刷新会话列表检查后再操作。'
+      branchNeedsRefresh.value = true
       showRequestError(error)
     }
   } finally {
@@ -631,24 +724,60 @@ async function submitEdit(content: string): Promise<void> {
   const message = editingMessage.value
   if (message) await generateReply(content, message)
 }
+function openActions(): void {
+  actionsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  actionsOpen.value = true
+}
+
+function actionsClosed(): void {
+  if (searchAfterClose) void findSession()
+  else actionsTrigger?.focus()
+  actionsTrigger = null
+  searchAfterClose = false
+}
+
 function handleInputKeydown(event: Event) {
   if (!(event instanceof KeyboardEvent)) {
     return
   }
-  // 输入法确认候选词时 isComposing 可能已结束，仍需检查 229。
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === '/' && !input.value && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    openActions()
     return
   }
+  if (event.key !== 'Enter' || event.shiftKey) return
   event.preventDefault()
   void send()
 }
+
+async function findSession(): Promise<void> {
+  sessionsCollapsed.value = false
+  await nextTick()
+  sessionList.value?.focusSearch()
+}
+
+function searchShortcut(event: KeyboardEvent): void {
+  if (!visible.value || !pageVisible.value || event.defaultPrevented || event.isComposing) return
+  if (!event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
+  if (actionsOpen.value || archiveOpen.value || operationDialogId.value || managing.value) return
+  if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return
+  event.preventDefault()
+  void findSession()
+}
 async function send() {
-  const content = input.value.trim()
-  if (sendDisabled.value || editingMessage.value) return
+  const content = input.value.trim() || (!taskInput.value && attachments.value.length ? '请分析所附资料。' : '')
+  if ((sendDisabled.value && !taskInput.value) || editingMessage.value || interactionBusy.value || taskFailed.value) return
   if (!content || content.length > MAX_MESSAGE_LENGTH) {
     inputError.value = `消息须填写且不超过 ${MAX_MESSAGE_LENGTH} 字符。`
-    inputInvalid.value = true
+    ElMessage({ message: inputError.value, type: 'warning', placement: 'top', offset: 16, grouping: true })
     focusFormFeedback(composer.value)
+    return
+  }
+  const id = selectedId.value
+  if (taskInput.value && id) {
+    const body = { content, input_id: taskInput.value === 'inputs' ? activeTask.value?.input_id : undefined }
+    if (await submitTask(id, taskInput.value, body) && selectedId.value === id) input.value = ''
     return
   }
   await generateReply(content)
@@ -661,8 +790,7 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   const previousAssistantMessageIds = new Set((detail.value?.messages ?? [])
     .filter((message) => message.role === 'assistant').map((message) => message.id))
   inputError.value = ''
-  inputInvalid.value = false
-  branchError.value = ''
+  branchNeedsRefresh.value = false
   regenerationError.value = ''
   restoreConversationScroll = false
   scrolledAway.value = false
@@ -672,11 +800,12 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
     try {
       if (!await loadConnections() || !active) return
       if (!newChatAvailable.value) {
-        inputError.value = featureModels.value?.chat_connection_id === null ? '尚未指定主模型。' : '指定的对话模型连接不存在，请重新配置。'
+        showRequestError()
         return
       }
       const summary = await createSession()
       if (!active) return
+      bindNewSession(summary.id)
       selectedId.value = summary.id
       detail.value = { ...summary, messages: [], proposals: [], proposal_message_ids: {} }
       detailLoaded.value = true
@@ -692,10 +821,28 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   const history = detail.value
   if (!history) return
   const id = history.id
+  if (props.persistentTasks) {
+    const accepted = await submitTask(id, 'create', {
+      content, mode: sourceMessage ? 'regenerate' : 'send',
+      attachments: sourceMessage ? undefined : attachments.value.map(({ name, data }) => ({ name, data })),
+      message_id: sourceMessage ? Number(sourceMessage.id) : undefined, expected_updated_at: source?.updated_at,
+    })
+    if (accepted && active && selectedId.value === id) {
+      if (!sourceMessage) {
+        input.value = ''
+        clearFiles(id)
+      }
+      clearSubmittedEdit()
+      void loadDetail(id)
+      void loadActivity()
+      void loadSessions()
+    }
+    return
+  }
   const controller = new AbortController()
   const pending = shallowReactive<PendingReply>({
     history, content, sourceId: sourceMessage?.id, controller,
-    text: '', reasoning: '', stage: null, stopped: false,
+    text: '', reasoning: '', stopped: false,
   })
   replies.set(id, pending)
   // 切换只改变展示目标，不能让登记失效或把回调写入新会话。
@@ -703,7 +850,6 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
   const callbacks = {
     onToken(text: string) { if (isCurrent()) pending.text += text },
     onReasoning(text: string) { if (isCurrent() && selectedId.value === id) pending.reasoning += text },
-    onProgress(stage: ChatProgressStage) { if (isCurrent()) pending.stage = stage },
   }
   try {
     const session = await withRegisteredOperation(id, (operationId) => {
@@ -757,6 +903,7 @@ async function generateReply(content: string, sourceMessage?: ChatMessage): Prom
 async function decide(proposalId: string, approve: boolean) {
   const id = selectedId.value
   const proposal = detail.value?.proposals.find((item) => item.id === proposalId)
+  if (activeTask.value && activeTask.value.proposal_id !== proposalId) return
   if (archived.value || !id || !proposal || proposal.status !== 'pending' || proposalBusy.value || !visible.value || !pageVisible.value) return
   decisionError.value = null
   decidingKind.value = proposal.kind
@@ -815,6 +962,7 @@ async function changeSession(id: string, change: SessionUpdate): Promise<boolean
   try {
     const updated = await updateSession(id, change)
     if (!active) return false
+    if (selectedId.value === id && change.archived) leaveReply()
     sessions.value = sessions.value.map((item) => item.id === id ? updated : item)
     if (branchOrigin.value?.sourceId === id) branchOrigin.value.sourceTitle = updated.title
     if (selectedId.value === id && change.archived) {
@@ -866,6 +1014,8 @@ async function remove(session: SessionSummary): Promise<void> {
     if (!active) return
     sessions.value = sessions.value.filter((item) => item.id !== session.id)
     preservedDrafts.delete(session.id)
+    clearFiles(session.id)
+    readingPositions.delete(session.id)
     pendingEdits.delete(session.id)
     if (branchOrigin.value?.sourceId === session.id || branchOrigin.value?.id === session.id) branchOrigin.value = null
     if (selectedId.value === session.id) clearConversation()
@@ -906,6 +1056,7 @@ onMounted(() => {
   void loadSessions()
   void loadConnections()
   window.addEventListener('focus', refreshActivityOnFocus)
+  window.addEventListener('keydown', searchShortcut)
   document.addEventListener('visibilitychange', updatePageVisibility)
 })
 onUnmounted(() => {
@@ -922,14 +1073,15 @@ onUnmounted(() => {
   activityController?.abort()
   stopController?.abort()
   window.removeEventListener('focus', refreshActivityOnFocus)
+  window.removeEventListener('keydown', searchShortcut)
   document.removeEventListener('visibilitychange', updatePageVisibility)
 })
 </script>
 
 <template>
     <main class="console-main ai-main">
-      <div class="ai-workspace">
-        <ChatSessionList ref="sessionList" :sessions="ordinarySessions" :selected-id="selectedId"
+      <div class="ai-workspace" :class="{ 'ai-sessions-collapsed': sessionsCollapsed }">
+        <ChatSessionList v-show="!sessionsCollapsed" :id="sessionsId" ref="sessionList" :sessions="ordinarySessions" :selected-id="selectedId"
           :loading="sessionsLoading" :failed="sessionsFailed" :busy="navigationBusy" :is-generating="id => replies.has(id)" :archive-block="archiveBlock" :delete-blocked="hasRunningOperation"
           :change="changeSession" :remove="remove" @select="select" @create="newChat" @refresh="loadSessions" @archive="archiveOpen = true" />
         <ChatArchiveDialog v-model="archiveOpen" :sessions="archivedSessions" :busy="navigationBusy"
@@ -937,8 +1089,23 @@ onUnmounted(() => {
           @restored="sessionList?.focusSession($event)" @dismiss="sessionList?.focusArchive()" />
         <section class="ai-chat" aria-label="对话内容">
           <div class="ai-pane-heading">
+            <ElButton text :aria-controls="sessionsId" :aria-expanded="!sessionsCollapsed"
+              :aria-label="sessionsCollapsed ? '展开会话列表' : '收起会话列表'"
+              :title="sessionsCollapsed ? '展开会话列表' : '收起会话列表'" @click="sessionsCollapsed = !sessionsCollapsed">
+              <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />
+              </svg>
+            </ElButton>
+            <ElButton v-if="sessionsCollapsed" text type="primary" :disabled="navigationBusy" @click="newChat">新建对话</ElButton>
             <h1>{{ selectedSession?.title ?? (selectedId ? '对话' : '新对话') }}</h1>
             <span v-if="detailRefreshing" class="ui-text-muted" role="status">正在刷新对话…</span>
+            <ElButton v-if="branchNeedsRefresh" :disabled="navigationBusy || sessionsLoading" @click="loadSessions()">
+              刷新会话列表
+            </ElButton>
+            <ElButton v-if="selectedId && !archived && needsRefresh"
+              :loading="checking || activityLoading || detailLoading" :disabled="interactionBusy" @click="refreshChat">
+              {{ taskFailure === 'submission' ? '核对提交结果' : '刷新对话' }}
+            </ElButton>
             <template v-if="archived">
               <span class="ui-text-muted" role="status">已归档 · 只读</span>
               <ElButton ref="restoreButton" type="primary" :disabled="navigationBusy || sessionsLoading || sessionsFailed" @click="restoreCurrent">取消归档</ElButton>
@@ -954,47 +1121,62 @@ onUnmounted(() => {
               <p v-else-if="selectedId && !detailLoaded && !detailLoading" class="ui-load-retry">{{ editingMessage ? '历史刷新失败，当前编辑内容已保留。' : '历史未加载。' }}<ElButton @click="loadDetail(selectedId!)">重试</ElButton></p>
               <!-- 刷新时保留消息和任务卡片，避免滚动区高度坍缩；失败时仍可取消编辑。 -->
               <template v-if="detail && showHistory">
-                <ChatMessageItem
-                  v-for="row in messageRows"
-                  :key="row.message.id"
-                  :message="row.message"
-                  :read-only="archived"
-                  :result-confirmed="messageResultConfirmed"
-                  :actions-disabled="messageActionsDisabled"
-                  :retryable="!!row.retryMessage"
-                  :editing="editingMessage?.id === row.message.id"
-                  :reasoning-content="transientReasoningByMessage.get(row.message.id)"
-                  @edit="editMessage(row.message)"
-                  @retry="row.retryMessage && retry(row.retryMessage)"
-                  @branch="fork(row.message)"
-                >
-                  <template v-if="row.downloadTaskId" #downloads>
-                    <ChatInspectionDownloads :key="row.downloadTaskId" :inspection="inspections.get(row.downloadTaskId)!" />
+                <template v-for="row in messageRows" :key="row.message.id">
+                  <ChatMessageItem
+                    :message="row.message"
+                    :accepted="(activeTask ?? replacement)?.trigger_message_id?.toString() === row.message.id"
+                    :read-only="archived"
+                    :result-confirmed="messageResultConfirmed"
+                    :actions-disabled="messageActionsDisabled"
+                    :retryable="!!row.retryMessage"
+                    :editing="editingMessage?.id === row.message.id"
+                    :reasoning-content="task?.answer_message_id === row.message.id ? reasoning : transientReasoningByMessage.get(row.message.id)"
+                    @edit="editMessage(row.message)"
+                    @retry="row.retryMessage && retry(row.retryMessage)"
+                    @branch="fork(row.message)"
+                  >
+                    <template v-if="row.downloadTaskId" #downloads>
+                      <ChatInspectionDownloads :key="row.downloadTaskId" :inspection="inspections.get(row.downloadTaskId)!" />
+                    </template>
+                    <template #editor>
+                      <ChatMessageEditor
+                        v-model="editDraft"
+                        :busy="interactionBusy"
+                        :disabled="historyActionsDisabled || editingSourceMissing"
+                        :request-error="editRequestError"
+                        :refreshing="activityLoading || detailLoading"
+                        @submit="submitEdit"
+                        @close="closeEditor"
+                        @refresh="loadActivity(true)"
+                      />
+                    </template>
+                  </ChatMessageItem>
+                  <ChatTaskCard v-for="id in row.inspectionIds" :key="id" :inspection="inspections.get(id)!"
+                    :read-only="archived || row.message.role === 'user'" @activity="refreshActivityOnFocus"
+                    @report-toggle="updateReportExpansion(id, $event)" />
+                </template>
+                <ChatMessageItem v-if="activeTask && (reasoning || draftAnswer)" :message="{ role: 'assistant', content: draftAnswer }"
+                  :reasoning-content="reasoning" :reasoning-streaming="activeTask.status === 'running'" />
+                <template v-if="activeTask">
+                  <template v-for="item in activeTask.supplements" :key="item.request_id">
+                    <ChatMessageItem :message="{ role: 'user', content: item.content }" />
+                    <p v-if="item.status === 'unrelated'" role="status">这条补充与当前问题无关，未采用。</p>
                   </template>
-                  <template #editor>
-                    <ChatMessageEditor
-                      v-model="editDraft"
-                      :busy="interactionBusy"
-                      :disabled="historyActionsDisabled || editingSourceMissing"
-                      :request-error="editRequestError"
-                      :refreshing="activityLoading || detailLoading"
-                      @submit="submitEdit"
-                      @close="closeEditor"
-                      @refresh="loadActivity(true)"
-                    />
-                  </template>
-                </ChatMessageItem>
+                  <ChatMessageItem v-if="activeTask.input_question" :message="{ role: 'assistant', content: activeTask.input_question }" />
+                  <ChatInvestigation :key="activeTask.agent_task_id" :task="activeTask"
+                    :busy="interactionBusy || stopping || taskFailed" @resume="resumeTask" />
+                </template>
                 <template v-if="reply" :key="reply.history.id">
                   <ChatMessageItem :message="{ role: 'user', content: reply.content.trim() }" />
-                  <ChatMessageItem v-if="reply.text || reply.reasoning || streamProgressText"
+                  <ChatMessageItem v-if="reply.text || reply.reasoning"
                     :message="{ role: 'assistant', content: reply.text }"
-                    :response-progress="streamProgressText" :reasoning-content="reply.reasoning" :reasoning-streaming="true" />
+                    :reasoning-content="reply.reasoning" :reasoning-streaming="true" />
                 </template>
                 <template v-for="proposal in displayedProposals" :key="proposal.id">
                   <ChatOperationCard v-if="proposal.kind === 'operation'" :proposal="proposal" :busy="proposalBusy" :read-only="archived"
                     :open="operationDialogId === proposal.id" :visible="visible && pageVisible"
                     @open="openOperationPlan(proposal.id)" @close="operationDialogId === proposal.id && closeOperationPlan()" @closed="operationDialogClosing = false" @decide="decide" />
-                  <ChatProposalCard v-else :proposal="proposal" :busy="proposalBusy" :read-only="archived" @decide="decide" />
+                  <ChatProposalCard v-else-if="!proposal.task_id" :proposal="proposal" :busy="proposalBusy" :read-only="archived" @decide="decide" />
                   <p v-if="decisionError?.proposalId === proposal.id" class="ui-execution-status ui-execution-notice" data-execution-state="incomplete" role="status">
                     {{ decisionError.message }}
                     <ElButton v-if="proposal.kind === 'operation'" :disabled="interactionBusy" :loading="activityLoading || detailLoading" @click="refreshOperationResults">刷新执行结果</ElButton>
@@ -1018,6 +1200,16 @@ onUnmounted(() => {
               </template>
             </div>
           </div>
+          <ul v-if="!archived && attachments.length && !taskInput" class="ai-attachments" aria-label="待发送附件" aria-live="polite">
+            <li v-for="(file, index) in attachments" :key="index">
+              <span :title="file.name">{{ file.name }}</span>
+              <small class="ui-text-muted">{{ Math.ceil(file.size / 1024).toLocaleString() }} KiB</small>
+              <ChatMessageActionButton :label="'移除 ' + file.name" :disabled="reading || submitting || !!foreground"
+                @click="removeFile(index); composer?.querySelector('textarea')?.focus()">
+                <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6" /></svg>
+              </ChatMessageActionButton>
+            </li>
+          </ul>
           <div ref="composer" class="ai-composer" :class="{ 'ai-composer-readonly': archived }">
             <ElButton v-if="scrolledAway && detailLoaded" class="ai-scroll-latest" :aria-controls="conversationId" @click="returnToLatest">
               <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1030,56 +1222,62 @@ onUnmounted(() => {
               :id="inputId"
               v-model="input"
               type="textarea"
-              :rows="3"
+              :autosize="{ minRows: 2, maxRows: 6 }" resize="none"
               :maxlength="MAX_MESSAGE_LENGTH"
-              show-word-limit
-              :aria-invalid="inputInvalid"
+              :show-word-limit="input.length >= MAX_MESSAGE_LENGTH * 0.9"
+              :aria-invalid="!!inputError"
               :aria-describedby="inputError ? `${inputId}-error` : undefined"
-              :disabled="sendDisabled || !!editingMessage"
+              :disabled="taskInput ? interactionBusy || taskFailed || stopping : sendDisabled || !!editingMessage"
               name="chat_message"
               autocomplete="off"
               aria-label="运维消息"
-              placeholder="输入运维问题，Enter 发送"
-              @input="
-                inputError = '';
-                inputInvalid = false
-              "
+              :placeholder="taskInput === 'inputs' ? '回答当前问题…' : taskInput ? '补充线索或调整调查范围…' : attachments.length ? '描述希望分析的内容，或直接发送附件…' : '输入运维问题，或按 / 查看可用操作…'"
+              @input="inputError = ''"
               @keydown="handleInputKeydown"
             />
-            <FieldError v-if="!archived && inputError" :id="`${inputId}-error`" :message="inputError" />
-            <p v-if="!archived && branchError && !editingMessage" class="ui-load-retry ai-message-action-error" role="alert">
-              {{ branchError }}<ElButton :disabled="navigationBusy || sessionsLoading" @click="loadSessions()">刷新会话列表</ElButton>
-            </p>
-            <p v-if="!archived && regenerationError && !editingMessage" class="ui-load-retry ai-message-action-error" role="alert">
-              {{ regenerationError }}<ElButton :disabled="interactionBusy || activityLoading || detailLoading" @click="loadActivity(true)">刷新对话</ElButton>
-            </p>
-            <p v-if="selectedId && activityFailed" class="ui-load-retry">
-              运行状态未确认。<ElButton :loading="activityLoading" :disabled="stopPending" @click="loadActivity(true)">刷新状态</ElButton>
-            </p>
-            <p v-if="selectedId && operationRefreshFailed" class="ui-load-retry" role="status">
-              运维执行结果刷新失败，已停止自动刷新结果。当前显示的是上次取得的结果，请核对最新状态。
-              <ElButton :loading="activityLoading || detailLoading" :disabled="interactionBusy" @click="refreshOperationResults">刷新执行结果</ElButton>
-            </p>
+            <span v-if="inputError" :id="inputId + '-error'" hidden>{{ inputError }}</span>
             <div v-if="!archived" class="ai-composer-actions">
+              <template v-if="persistentTasks">
+                <input ref="picker" type="file" multiple hidden @change="addFiles" />
+                <ElDropdown trigger="click" placement="top-start" :disabled="attachmentDisabled" @command="choose">
+                  <ElButton text :loading="reading" :disabled="attachmentDisabled" aria-label="添加附件" title="添加附件">
+                    <svg v-if="!reading" class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+                  </ElButton>
+                  <template #dropdown>
+                    <ElDropdownMenu class="ai-session-menu">
+                      <ElDropdownItem command="document">
+                        <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v5h5M9 12h6M9 16h4" /></svg>上传文件
+                      </ElDropdownItem>
+                      <ElDropdownItem command="image">
+                        <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m4 18 5-5 3 3 5-6 4 5" /></svg>上传图片
+                      </ElDropdownItem>
+                    </ElDropdownMenu>
+                  </template>
+                </ElDropdown>
+              </template>
+              <ElButton v-else text aria-label="可用操作" @click="openActions">＋</ElButton>
               <span class="ui-text-muted ui-execution-status" role="status"
                 :data-execution-state="operation === 'create' || operation === 'branch' || operation === 'send' || operation === 'decision' ? 'in-progress' : undefined">
                 <template v-if="stopping">正在中止...</template>
                 <template v-else-if="operation === 'create'">正在创建会话...</template>
                 <template v-else-if="operation === 'branch'">正在创建分支…</template>
-                <template v-else-if="operation === 'send' && regeneratingMessageId">正在重新生成回复…</template>
+                <template v-else-if="regeneratingMessageId && (!activeTask || ['queued', 'running'].includes(activeTask.status))">正在重新生成回复…</template>
                 <template v-else-if="operation === 'send'">正在接收回复...</template>
                 <template v-else-if="operation === 'decision'">{{ decidingKind === 'operation' ? '正在提交运维计划…' : '正在提交巡检计划…' }}</template>
-                <template v-else-if="activity?.running">后台任务尚未结束...</template>
+                <template v-else-if="submitting">正在提交…</template>
+                <template v-else-if="activity?.running && !activeTask">后台任务尚未结束...</template>
               </span>
-              <ElButton
+              <ElButton v-if="taskInput" type="primary" :disabled="interactionBusy || taskFailed || stopping || !input.trim()" @click="send">
+                {{ taskInput === 'inputs' ? '回答' : '补充' }}
+              </ElButton>
+              <ElButton v-if="canStop || !running"
                 :type="running ? 'danger' : 'primary'"
                 :circle="running"
                 :loading="operation === 'create' || operation === 'branch'"
                 :class="{ 'ai-composer-stop': running }"
                 :aria-label="running ? (stopping ? '正在中止' : '中止当前会话的回复和后台任务') : '发送'"
                 :title="running ? (stopping ? '正在中止' : '中止当前会话的回复和后台任务') : '发送'"
-                :aria-disabled="running && stopping"
-                :disabled="!running && (sendDisabled || !!editingMessage || !input.trim())"
+                :disabled="running ? stopping || submitting : sendDisabled || !!editingMessage || (!input.trim() && !attachments.length)"
                 @click="running ? stop() : send()"
               >
                 <svg v-if="running" class="ai-stop-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1090,6 +1288,13 @@ onUnmounted(() => {
             </div>
           </div>
         </section>
+        <ElDialog v-model="actionsOpen" title="可用操作" width="440px" align-center append-to-body destroy-on-close
+          @closed="actionsClosed">
+          <div class="ai-chat-options">
+            <ElButton text @click="actionsOpen = false; newChat()" :disabled="navigationBusy">新建对话</ElButton>
+            <ElButton text @click="searchAfterClose = true; actionsOpen = false">搜索会话（Ctrl + K）</ElButton>
+          </div>
+        </ElDialog>
       </div>
     </main>
 </template>

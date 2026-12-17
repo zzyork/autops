@@ -24,7 +24,7 @@ from ....ai_models import AGENT_TASK_ACTIVE, AIAgentTask, AIConnection, AIMessag
 from ....models import utc_now
 from ....repositories import ai as repository
 from ....repositories.ai import require_session
-from ....schemas.ai import (AgentInputRequest, AgentResumeRequest, AgentTaskInput, AgentTaskSnapshot,
+from ....schemas.ai import (AgentInputRequest, AgentResumeRequest, AgentSupplement, AgentTaskInput, AgentTaskSnapshot,
                              ArchiveSession, BranchInput, ConnectionInput, ConnectionResponse, DecisionInput, Detail,
                              FeatureModels, LegacySessionSummary, MessageInput, OperationRegistration, PinSession, RegenerateInput,
                              RenameSession, SessionActivity, Summary)
@@ -277,6 +277,11 @@ def input_agent_task(agent_task_id: UUID, data: AgentInputRequest, request: Requ
     return request.app.state.agent_tasks.submit_input(str(agent_task_id), data)
 
 
+@router.post("/agent-tasks/{agent_task_id}/supplements", response_model=AgentTaskSnapshot, status_code=202)
+def supplement_agent_task(agent_task_id: UUID, data: AgentSupplement, request: Request) -> AgentTaskSnapshot:
+    return request.app.state.agent_tasks.submit_input(str(agent_task_id), data)
+
+
 @router.post("/agent-tasks/{agent_task_id}/resume", response_model=AgentTaskSnapshot, status_code=202)
 def resume_agent_task(agent_task_id: UUID, data: AgentResumeRequest, request: Request) -> AgentTaskSnapshot:
     return request.app.state.agent_tasks.resume(str(agent_task_id), data)
@@ -305,10 +310,21 @@ def agent_task_events(agent_task_id: UUID, request: Request,
     first_batch = manager.event_batch(str(agent_task_id), after_seq)
 
     async def stream():
+        with manager.subscribe(str(agent_task_id)) as channel:
+            async for chunk in observe(channel):
+                yield chunk
+
+    async def observe(channel):
         cursor = after_seq
         rows, ended = first_batch
         last_heartbeat = time.monotonic()
         while not manager.closed.is_set():
+            for _ in range(channel.qsize()):
+                item = channel.get_nowait()
+                if item is None:
+                    return
+                kind, fragment = item
+                yield event(kind, {"agent_task_id": str(agent_task_id), "text": fragment})
             for row in rows:
                 yield f"id: {row.seq}\n" + event(row.kind, row.model_dump(mode="json"))
                 cursor = row.seq

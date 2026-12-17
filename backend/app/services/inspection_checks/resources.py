@@ -124,7 +124,11 @@ def collect(runner: Runner, config: InspectionConfig) -> CheckPayload:
     evaluate("内存使用率", mem_percent, thresholds.mem_warning, thresholds.mem_critical)
     evaluate("Swap 使用率", swap_percent, thresholds.swap_warning, thresholds.swap_critical)
     for row, value in disk_rows:
-        evaluate(f"磁盘 {row[2]} 使用率", value, thresholds.disk_warning, thresholds.disk_critical)
+        device, fs_type, mount = row[:3]
+        # 光盘和 ISO 镜像的满容量不代表可写空间耗尽，仍保留原始磁盘明细。
+        if fs_type == "iso9660" or re.fullmatch(r"/dev/(?:sr\d+|scd\d+|cdrom\d*)", device):
+            continue
+        evaluate(f"磁盘 {mount} 使用率", value, thresholds.disk_warning, thresholds.disk_critical)
     conclusion = "critical" if any(f.severity == "critical" for f in findings) else "warning" if findings else "normal"
     return CheckPayload(
         conclusion=conclusion, findings=findings,

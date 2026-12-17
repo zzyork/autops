@@ -31,7 +31,13 @@ const editingId = shallowRef<string | null>(null)
 const draft = shallowRef('')
 const error = shallowRef('')
 const menuId = shallowRef<string | null>(null)
-const rows = computed(() => expanded.value ? props.sessions : props.sessions.slice(0, LIMIT))
+const search = useTemplateRef('search')
+const query = shallowRef('')
+const rows = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  if (term) return props.sessions.filter(item => item.title.toLowerCase().includes(term))
+  return expanded.value ? props.sessions : props.sessions.slice(0, LIMIT)
+})
 const disabled = computed(() => props.busy || props.loading || props.failed)
 const pinPath = 'M8 3h8v3h-1v5l3 3v2H6v-2l3-3V6H8z M12 16v6'
 
@@ -40,13 +46,14 @@ watch(() => props.sessions.length, (count) => {
 })
 
 async function focusSession(id: string, reveal = true): Promise<void> {
+  if (reveal) query.value = ''
   if (reveal && props.sessions.findIndex((item) => item.id === id) >= LIMIT) expanded.value = true
   await nextTick()
   const target = list.value?.querySelector<HTMLButtonElement>(`[data-session-id="${CSS.escape(id)}"]`)
     ?? list.value?.querySelector<HTMLButtonElement>('[data-session-id]') ?? createButton.value?.ref
   target?.focus()
 }
-defineExpose({ focusSession, focusArchive: () => archiveButton.value?.focus() })
+defineExpose({ focusSession, focusSearch: () => search.value?.focus(), focusArchive: () => archiveButton.value?.focus() })
 
 async function toggle(): Promise<void> {
   expanded.value = !expanded.value
@@ -101,12 +108,16 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
   <aside class="ai-sessions" aria-label="会话列表">
     <div class="ai-pane-heading">
       <h2>会话</h2>
-      <ElButton ref="createButton" type="primary" :disabled="busy" @click="emit('create')">新建对话</ElButton>
+      <ElButton ref="createButton" text type="primary" :disabled="busy" @click="query = ''; emit('create')">
+        <svg class="ai-message-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>新建对话
+      </ElButton>
     </div>
+    <ElInput ref="search" v-model="query" type="search" clearable name="session-search" autocomplete="off"
+      placeholder="搜索会话 · Ctrl + K" aria-label="搜索会话" aria-keyshortcuts="Control+k" @keydown.esc="query = ''" />
     <div class="ai-session-scroll" :aria-busy="loading">
       <p v-if="loading && !sessions.length" class="ai-placeholder" role="status">正在读取会话…</p>
       <p v-else-if="failed" class="ui-load-retry">会话未加载。<ElButton :disabled="busy" @click="emit('refresh')">重试</ElButton></p>
-      <p v-else-if="!sessions.length" class="ai-placeholder">暂无会话</p>
+      <p v-else-if="!rows.length" class="ai-placeholder" role="status">{{ query.trim() ? '没有匹配的会话' : '暂无会话' }}</p>
       <template v-else>
         <div :id="listId" ref="list">
           <div v-for="session in rows" :key="session.id" class="ai-session-row" role="group" :aria-label="session.title"
@@ -118,7 +129,7 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
               <FieldError :id="`${nameId}-error`" :message="error" />
             </div>
             <template v-else>
-              <button type="button" class="ai-session-select" :data-session-id="session.id" :disabled="busy"
+              <button type="button" class="ai-session-select" :data-session-id="session.id" :title="session.title" :disabled="busy"
                 :aria-current="selectedId === session.id" :aria-label="session.pinned_at ? `已置顶，${session.title}` : undefined"
                 @click="emit('select', session.id)">{{ session.title }}</button>
               <div class="ai-session-tools">
@@ -155,7 +166,7 @@ async function act(session: SessionSummary, command: 'pin' | 'rename' | 'archive
             </template>
           </div>
         </div>
-        <button v-if="sessions.length > LIMIT" ref="expandButton" type="button" class="ai-session-expand" :aria-expanded="expanded"
+        <button v-if="!query.trim() && sessions.length > LIMIT" ref="expandButton" type="button" class="ai-session-expand" :aria-expanded="expanded"
           :aria-controls="listId" :disabled="busy" @click="toggle">{{ expanded ? '收起' : '展开显示' }}</button>
       </template>
     </div>

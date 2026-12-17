@@ -1,6 +1,7 @@
 import type { ChatProgressStage, ChatSession, FeatureModelsConfig, MessageBranchInput, MessageRegenerationInput, ModelConnection, ModelConnectionInput, SessionActivity, SessionSummary, SessionUpdate } from '@/types/ai'
 import { MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS } from '@/types/ai'
-import { get, HttpError, request, streamRequest } from './http'
+import { get, HttpError, request, streamEvents, streamRequest } from './http'
+import type { AgentTask } from '@/types/ai'
 import { assertSSHRequestCurrent, ensureSSHIdentities, rememberSSHOperation, withSSHIdentities } from './sshIdentity'
 import type { SSHIdentityOptions } from '@/types/sshIdentity'
 import type { PageResponse } from '@/types/api'
@@ -46,10 +47,14 @@ function isChatSession(value: unknown): value is ChatSession {
   if (!isRecord(value) || !isSessionSummary(value) || !Array.isArray(value.messages) || !Array.isArray(value.proposals)
     || !isRecord(value.proposal_message_ids)
     || !Object.values(value.proposal_message_ids).every((messageId) => typeof messageId === 'string')) return false
+  if (value.retained_inspections != null && (!isRecord(value.retained_inspections)
+    || !Object.values(value.retained_inspections).every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string')))) return false
   return value.messages.every((message: unknown) => isRecord(message) && typeof message.id === 'string'
     && (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string'
     && typeof message.created_at === 'string'
     && (message.inspection_download_task_id == null || typeof message.inspection_download_task_id === 'string')
+    && (message.task_result == null || message.task_result === 'accepted' || message.task_result === 'cancelled'
+      || message.task_result === 'failed' || message.task_result === 'has_results' || message.task_result === 'interrupted')
     && (message.status === 'completed' || message.status === 'failed' || message.status === 'interrupted'))
     && value.proposals.every((proposal: unknown) => isRecord(proposal) && typeof proposal.id === 'string'
       && typeof proposal.name === 'string' && Array.isArray(proposal.hosts)
@@ -79,6 +84,43 @@ function sessionActivity(value: unknown): SessionActivity {
     throw new HttpError()
   }
   return { running: value.running, stopping: value.stopping }
+}
+
+export function agentPath(sessionId: string, taskId?: string) {
+  return taskId ? '/ai/agent-tasks/' + encodeURIComponent(taskId) : sessionPath(sessionId) + '/agent-tasks'
+}
+
+export async function latestTask(id: string, signal: AbortSignal, requestId?: string) {
+  const path = agentPath(id) + (requestId ? '?request_id=' + encodeURIComponent(requestId) : '')
+  const page = await request<PageResponse<AgentTask>>(path, { signal })
+  const task = page.items[0]
+  if (task && (task.session_id !== id || requestId && task.request_id !== requestId)) throw new HttpError()
+  return task
+}
+
+export async function observeTask(task: AgentTask, signal: AbortSignal,
+  update: (task: AgentTask) => boolean, append: (kind: 'token' | 'reasoning', text: string) => void) {
+  let cursor = task.last_event_seq
+  const path = agentPath(task.session_id, task.agent_task_id) + '/events?after_seq=' + task.last_event_seq
+  await streamEvents(path, {
+    signal, method: 'GET', connectTimeoutMs: 8000, idleTimeoutMs: 35000,
+    async onEvent(kind, payload) {
+      if (!isRecord(payload) || payload.agent_task_id !== task.agent_task_id) throw new HttpError()
+      if (kind === 'reasoning' || kind === 'token') {
+        if (typeof payload.text !== 'string') throw new HttpError()
+        if (!signal.aborted) append(kind, payload.text)
+        return false
+      }
+      if (payload.kind !== kind || typeof payload.seq !== 'number' || !Number.isSafeInteger(payload.seq)
+        || payload.seq > cursor + 1) throw new HttpError()
+      if (payload.seq <= cursor) return false
+      const snapshot = await request<AgentTask>(agentPath(task.session_id, task.agent_task_id), { signal })
+      if (snapshot.agent_task_id !== task.agent_task_id || snapshot.session_id !== task.session_id
+        || snapshot.last_event_seq < payload.seq) throw new HttpError()
+      cursor = snapshot.last_event_seq
+      return signal.aborted || update(snapshot)
+    },
+  })
 }
 
 export const listConnections = () => get<ModelConnection[]>('/ai/connections')
@@ -171,7 +213,7 @@ export async function decideProposal(sessionId: string, proposalId: string, appr
 type ChatStreamCallbacks = {
   onToken: (text: string) => void
   onReasoning: (text: string) => void
-  onProgress: (stage: ChatProgressStage) => void
+  onProgress?: (stage: ChatProgressStage) => void
 }
 
 function isChatProgressStage(value: string): value is ChatProgressStage {
@@ -185,7 +227,7 @@ function chatStreamCallbacks(callbacks: ChatStreamCallbacks) {
     ...callbacks,
     onProgress: (stage: string) => {
       if (!isChatProgressStage(stage)) throw new HttpError()
-      callbacks.onProgress(stage)
+      callbacks.onProgress?.(stage)
     },
   }
 }

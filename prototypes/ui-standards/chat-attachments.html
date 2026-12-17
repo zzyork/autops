@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>autops · 对话附件交互原型</title>
+<style>
+  * { box-sizing: border-box }
+  :root { --primary:#4f46e5; --line:#dcdeed; --soft:#eeecff; --control:#8187a0; --muted:#59617c }
+  body { margin:0; color:#20243e; background:#f8faff; font:14px/22px system-ui,"Microsoft YaHei",sans-serif }
+  body, main, section { display:flex; flex-direction:column; gap:16px; min-height:0 }
+  body { height:100dvh; padding:16px }
+  nav, header, footer, .actions, .file { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+  nav strong, header strong { margin-right:auto; font-size:16px }
+  button, textarea { font:inherit; color:inherit; background:white; border:1px solid var(--control); border-radius:4px; padding:4px 12px }
+  button { min-height:32px; cursor:pointer }
+  button:hover { background:#f4f3ff }
+  button:focus-visible, textarea:focus-visible { outline:2px solid var(--primary); outline-offset:-3px }
+  [aria-pressed=true], #send { color:white; background:var(--primary); border-color:var(--primary) }
+  [aria-pressed=true]:hover, #send:hover { background:#4338ca }
+  main { flex:1; background:white; border:1px solid var(--line); border-radius:8px }
+  header { border-bottom:1px solid var(--line); padding:8px 16px; color:var(--muted) }
+  header strong { color:#20243e }
+  section { width:min(1280px,100% - 32px); margin:0 auto 16px; flex:1 }
+  #log { overflow:auto; flex:1; padding:8px; overflow-wrap:anywhere }
+  .user { width:fit-content; max-width:90%; margin:0 0 24px auto; padding:8px 12px; background:var(--soft); border-radius:8px; white-space:pre-wrap }
+  #log small { color:#7c3aed; font-size:12px }
+  #box, aside, #menu { background:white; border:1px solid var(--control); padding:8px 12px; border-radius:8px }
+  #box { position:relative }
+  textarea { width:100%; resize:none; border:0; display:block; padding:8px 4px }
+  #send { margin-left:auto }
+  #plus, .file button { width:32px; padding:0; border:0; font-size:20px; background:transparent }
+  #plus:hover, .file button:hover { background:var(--soft) }
+  #files { display:flex; gap:8px; flex-wrap:wrap; max-height:160px; overflow:auto }
+  .file { background:#f7f7fe; border:1px solid var(--line); border-radius:4px; padding:4px 4px 4px 12px; max-width:100%; flex-wrap:nowrap }
+  .file span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 }
+  .file small { color:var(--muted); font-size:12px }
+  #menu { position:absolute; left:8px; bottom:48px; padding:4px; box-shadow:0 4px 16px #20243e1a }
+  #menu button { display:block; width:100%; text-align:left; border:0 }
+  #tray:has(#files:not(:empty)) { padding-bottom:8px }
+  [data-view=B] #files { flex-direction:column; flex-wrap:nowrap }
+  [data-view=B] .file { flex:none }
+  [data-view=C] section { display:grid; grid-template-columns:minmax(0,1fr) 320px; grid-template-rows:minmax(0,1fr) auto }
+  aside { grid-column:2; grid-row:1/3; overflow:auto; border-color:var(--line) }
+  aside #files { display:grid; grid-template-columns:minmax(0,1fr); max-height:none; margin:16px 0 }
+  #notice { position:fixed; top:16px; left:50%; transform:translateX(-50%); padding:8px 16px; background:#faecec; color:#b13737; border-radius:4px }
+  #notice:empty, [hidden] { display:none }
+</style>
+<nav aria-label="附件布局">
+  <strong>autops · 对话附件</strong>
+  <button data-mode="A">A　直接选择</button><button data-mode="B">B　分类菜单</button><button data-mode="C">C　附件侧栏</button>
+  <button id="reset">重置示例</button>
+</nav>
+<main>
+  <header><strong>服务器告警排查</strong>离线原型 · 仅模拟发送</header>
+  <section>
+    <div id="log" role="log" aria-label="对话消息"></div>
+    <div id="strip"></div>
+    <div id="box">
+      <div id="tray"></div>
+      <textarea aria-label="运维消息" rows="2" placeholder="输入运维问题…"></textarea>
+      <footer>
+        <button id="plus" aria-label="添加附件" title="添加附件">＋</button>
+        <div id="menu" hidden>
+          <button data-kind="document">上传文件</button><button data-kind="image">上传图片</button>
+        </div>
+        <button id="send">发送</button>
+      </footer>
+    </div>
+    <aside hidden>
+      <header><strong>本次附件</strong><button id="close">收起</button></header>
+      <div id="rail"></div>
+      <div class="actions"><button data-kind="document">上传文件</button><button data-kind="image">上传图片</button></div>
+    </aside>
+  </section>
+</main>
+<input type="file" hidden multiple>
+<div id="notice" role="alert"></div>
+<script>
+  const find = selector => document.querySelector(selector)
+  const log = find('#log'), plus = find('#plus'), menu = find('#menu'), rail = find('aside')
+  const picker = find('input'), draft = find('textarea'), notice = find('#notice')
+  const files = document.createElement('div')
+  files.id = 'files'
+  files.setAttribute('aria-live','polite')
+  const types = { document: '.txt,.log,.md,.json,.csv,.yaml,.yml,.conf', image: '.jpg,.jpeg,.png,.webp' }
+  let mode, attachments, timer
+  function warn(text) {
+    clearTimeout(timer)
+    notice.textContent = text
+    timer = setTimeout(() => notice.textContent = '', 3000)
+  }
+  function draw() {
+    files.replaceChildren()
+    attachments.forEach((item, index) => {
+      const row = document.createElement('div')
+      row.className = 'file'
+      const name = document.createElement('span')
+      name.textContent = name.title = item.name
+      const size = document.createElement('small')
+      size.textContent = Math.ceil(item.size / 1024) + ' KB'
+      const remove = document.createElement('button')
+      remove.textContent = '×'
+      remove.setAttribute('aria-label','移除 ' + item.name)
+      remove.onclick = () => {
+        attachments.splice(index, 1)
+        draw()
+        find('#strip').hidden = mode !== 'B' || !attachments.length
+        const buttons = files.querySelectorAll('button')
+        const next = buttons[index] || buttons[index - 1] || plus
+        next.focus()
+      }
+      row.append(name, size, remove)
+      files.append(row)
+    })
+  }
+  function layout(view, expanded = true) {
+    mode = view
+    menu.hidden = true
+    rail.hidden = mode !== 'C' || !expanded
+    document.body.dataset.view = rail.hidden && mode === 'C' ? 'A' : mode
+    find('#strip').hidden = mode !== 'B' || !attachments.length
+    const slot = !rail.hidden ? '#rail' : mode === 'B' ? '#strip' : '#tray'
+    find(slot).append(files)
+    for (const button of document.querySelectorAll('[data-mode]')) {
+      button.setAttribute('aria-pressed', button.dataset.mode === mode)
+    }
+    if (mode === 'A') plus.removeAttribute('aria-expanded')
+    else plus.setAttribute('aria-expanded', !rail.hidden)
+  }
+  function choose(kind) {
+    menu.hidden = true
+    if (mode === 'B') {
+      plus.setAttribute('aria-expanded', false)
+      plus.focus()
+    }
+    picker.accept = kind ? types[kind] : Object.values(types).join(',')
+    picker.click()
+  }
+  plus.onclick = () => {
+    if (mode === 'A') choose()
+    if (mode === 'B') {
+      menu.hidden = !menu.hidden
+      plus.setAttribute('aria-expanded', !menu.hidden)
+      if (!menu.hidden) menu.firstElementChild.focus()
+    }
+    if (mode === 'C') {
+      layout('C')
+      rail.querySelector('[data-kind]').focus()
+    }
+  }
+  find('#close').onclick = () => { layout('C',false); plus.focus() }
+  document.onkeydown = event => {
+    if (event.key === 'Escape' && (!menu.hidden || !rail.hidden)) {
+      layout(mode,false)
+      plus.focus()
+    }
+  }
+  document.onclick = event => {
+    if (!menu.hidden && !menu.contains(event.target) && event.target !== plus) layout(mode)
+  }
+  for (const button of document.querySelectorAll('[data-mode]')) button.onclick = () => layout(button.dataset.mode)
+  for (const button of document.querySelectorAll('[data-kind]')) button.onclick = () => choose(button.dataset.kind)
+  picker.onchange = () => {
+    const allowed = picker.accept.split(',')
+    for (const item of picker.files) {
+      if (!allowed.some(ext => item.name.toLowerCase().endsWith(ext))) warn('请选择支持的文本文件或图片。')
+      else if (!attachments.some(file => file.name === item.name && file.size === item.size)) attachments.push(item)
+    }
+    picker.value = ''
+    draw()
+    layout(mode)
+    draft.focus()
+  }
+  function message(text) {
+    const row = document.createElement('div')
+    row.className = 'user'
+    row.textContent = text
+    log.append(row)
+    log.scrollTop = log.scrollHeight
+  }
+  find('#send').onclick = () => {
+    if (!draft.value.trim() && !attachments.length) { warn('请输入消息或添加附件。'); draft.focus(); return }
+    message([draft.value.trim(), ...attachments.map(file => file.name)].join(String.fromCharCode(10)))
+    attachments = []
+    draft.value = ''
+    draw()
+    layout(mode, false)
+    draft.focus()
+  }
+  draft.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
+      event.preventDefault()
+      find('#send').click()
+    }
+  }
+  function reset() {
+    log.replaceChildren()
+    message('帮我排查这次服务超时。')
+    const role = document.createElement('small')
+    role.textContent = '助手'
+    const reply = document.createElement('p')
+    reply.textContent = '请提供超时前后的日志和告警截图。'
+    log.append(role, reply)
+    draft.value = '请对照截图和日志，找出第一次超时的时间。'
+    attachments = [{name:'gateway.log',size:24576},{name:'告警截图.png',size:188416}]
+    draw()
+    layout(mode || 'A')
+  }
+  find('#reset').onclick = reset
+  reset()
+</script>
+</html>

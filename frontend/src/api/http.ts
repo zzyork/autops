@@ -5,7 +5,7 @@ const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, 
 export const SYSTEM_ERROR_MESSAGE = '当前服务异常，请稍后再试/联系管理员或开发者'
 
 export class HttpError extends Error {
-  constructor() {
+  constructor(readonly status?: number) {
     super(SYSTEM_ERROR_MESSAGE)
     this.name = 'HttpError'
   }
@@ -88,7 +88,7 @@ async function sendRequest(path: string, options: RequestOptions, accept: string
         }
       }
     }
-    throw new HttpError()
+    throw new HttpError(response.status)
   }
   return response
 }
@@ -116,7 +116,7 @@ export async function getBlob(path: string, mediaType: string): Promise<Blob> {
 }
 
 export async function streamEvents(path: string, options: RequestOptions & {
-  connectTimeoutMs: number; idleTimeoutMs: number; totalTimeoutMs?: number; onEvent: (event: string, payload: unknown) => boolean
+  connectTimeoutMs: number; idleTimeoutMs: number; totalTimeoutMs?: number; onEvent: (event: string, payload: unknown) => boolean | Promise<boolean>
 }): Promise<void> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const controller = new AbortController()
@@ -139,12 +139,12 @@ export async function streamEvents(path: string, options: RequestOptions & {
     let event = ''
     let data: string[] = []
     let completed = false
-    const dispatch = () => {
+    const dispatch = async () => {
       if (!event && !data.length) return
       if (!event || !data.length) throw new HttpError()
       let payload: unknown
       try { payload = JSON.parse(data.join('\n')) } catch { throw new HttpError() }
-      completed = options.onEvent(event, payload)
+      completed = await options.onEvent(event, payload)
       event = ''
       data = []
     }
@@ -162,7 +162,7 @@ export async function streamEvents(path: string, options: RequestOptions & {
         if (buffer[position] === '\r' && position === buffer.length - 1 && !chunk.done) break
         const line = buffer.slice(index, position)
         index = position + (buffer[position] === '\r' && buffer[position + 1] === '\n' ? 2 : 1)
-        if (!line) dispatch()
+        if (!line) await dispatch()
         else if (line.startsWith('event:')) event = line.slice(6).trimStart()
         else if (line.startsWith('data:')) data.push(line.slice(5).trimStart())
         else if (!line.startsWith(':') && !line.startsWith('id:') && !line.startsWith('retry:')) throw new HttpError()

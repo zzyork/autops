@@ -27,7 +27,10 @@
 | `backend/app/schemas/` | 接口数据模型。 |
 | `prototypes/03-monitoring/` | 智能监控与故障管理的独立 Vue 页面原型；故障详情突出状态、AI 判断与下一步，明细按需展开。 |
 | [会话列表原型](prototypes/ui-standards/sessions.html) | 浏览器直接打开，使用本地示例演示置顶、重命名、删除和归档管理，不连接真实服务。 |
-| `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为待评审的控制中心视觉候选。[agent-chat.html](prototypes/ui-standards/agent-chat.html) 是待确认的对话任务交互原型，由 `agent-chat.ts`、`AgentChat.vue`、`AgentResourceFields.vue` 承载，通过独立 Vite 服务访问；固定数据演示额度、澄清、计划、暂停/中断、返回查看和中止，不连接真实服务，不作为正式功能。 |
+| `prototypes/ui-standards/` | 五项 UI 规则评审的隔离 Vue / Element Plus 原型；含主机、分组、规则对照、宽度和状态演示。2026-12-02 用户确认，正式规则已原位纳入 UI 规范；原型不作为生产功能。`style-directions.svg` 为已被用户否决的三方案历史对照；[control-center.html](prototypes/ui-standards/control-center.html) 为待评审的控制中心视觉候选。[agent-chat.html](prototypes/ui-standards/agent-chat.html) 是早期 Vue 对话任务样例，由 `agent-chat.ts` 以独立内存路由挂载正式控制台外壳，`DemoChatFrame.vue` 和 `DemoComposer.vue` 复用会话组件与对话输入布局，`AgentChat.vue`、`InvestigationDemo.vue`、`AgentResourceFields.vue` 承载场景，支持对话内嵌、右侧任务栏、顶部任务区三种布局。历史构建脚本为 `bundle-agent-chat.mjs`。当前设计基线见下方 A「专注对话」。固定数据演示连续追问、补充调查范围、短期观察、额度、澄清、逐份计划审批、暂停/中断、返回查看和中止，不连接真实服务，不作为正式功能。 |
+| `prototypes/ui-standards/agent-investigation.html` | [AI 运维连续调查原型](prototypes/ui-standards/agent-investigation.html)，原生单文件，离线双击运行。旧版 A「对话内嵌」、B 右侧任务栏及 C 顶部任务区均为历史参考，对比同一模拟会话的补充、澄清、审批、采样、中止及恢复。 |
+| [对话附件交互原型](prototypes/ui-standards/chat-attachments.html) | 已选定 B「分类菜单」，离线比较直接选择、分类菜单和附件侧栏。 |
+| [AI 运维对话工作区](prototypes/ui-standards/agent-workspace.html) | 已选定 A「专注对话」为设计基线，左侧可折叠会话列表、中央连续对话、底部统一输入。离线单文件模拟后台调查，B「会话横栏」与 C「分轮阅读」供对照。正式交互见 AI 运维系统第 10.12 节。 |
 | `frontend/` | Vue、TypeScript、Vite 前端项目。 |
 | `frontend/src/` | 前端应用源码。 |
 | `frontend/src/api/` | HTTP 请求封装及 API 调用。 |
@@ -60,7 +63,7 @@
 | [dsh-image-gen/image-79e88fe0.png](dsh-image-gen/image-79e88fe0.png) | 2026-12-02 用户选择的 B「靛蓝智感」静态配色原型；固定示例数据，用于视觉方向参考，不是生产运行截图。 |
 | `docs/系统设计文档/00_资产管理系统.md` | 主机建档与组织、访问凭据、服务器身份信任、连接验证及基础信息维护的完整业务设计。 |
 | `docs/系统设计文档/01_主机巡检系统.md` | 从规则维护、目标选择、主机检查到风险识别、AI 分析及报告管理的完整业务设计。 |
-| `docs/系统设计文档/02_AI运维系统.md` | 从模型配置、需求表达、计划审阅到人工确认、命令执行及结果核实的完整业务设计。 |
+| `docs/系统设计文档/02_AI运维系统.md` | 兼容对话与目标驱动 Agent 设计。第 10 节涵盖连续调查、运行中补充、只读能力、逐计划审批、资源恢复、A「专注对话」操作流程与验收条件。 |
 | `docs/系统设计文档/03_智能监控与故障管理系统.md` | 监控平台接入、告警与故障事件管理、AI 诊断、运维处置协同及后续监控基础设施管理的系统设计。 |
 
 ## 脚本文件
@@ -84,17 +87,18 @@
 | `backend/app/connection_models.py` | SSH 服务器信任与身份挑战数据库模型。 |
 | `backend/app/inspection_models.py` | 巡检任务、执行结果与 AI 报告数据库模型。 |
 | `backend/app/models.py` | 主机、分组、跳板机与 SSH 密钥数据库模型。 |
-| `backend/app/ai_models.py` | AI 模型连接、会话、巡检及非巡检命令计划与执行结果，以及 Agent 根任务、工作项、事件数据库模型。 |
+| `backend/app/ai_models.py` | AI 模型连接、会话、消息附件、巡检及非巡检命令计划与执行结果，以及 Agent 根任务、工作项、事件数据库模型。 |
 | `backend/app/core/migrations/ai.py` | AI 业务数据库结构迁移。 |
-| `backend/app/schemas/ai.py` | AI 配置、会话与操作接口数据模型。 |
-| `backend/app/repositories/ai.py` | AI 配置、会话、消息分支、巡检计划及直接查看执行历史持久化。 |
+| `backend/app/schemas/ai.py` | AI 配置、会话消息与任务结果、操作接口数据模型。 |
+| `backend/app/repositories/ai.py` | AI 配置、会话、消息分支、巡检计划及直接查看执行历史持久化，按原消息定位失败任务主题。 |
 | `backend/app/repositories/ai_tasks.py` | Agent 任务接受去重、会话资格、派发登记、中止、重启中断和事件持久化；写操作由调用方统一提交。 |
-| `backend/app/services/ai_provider.py` | OpenAI 兼容与 Anthropic 模型调用协议、流式用量采集及异常时可信统计保留。 |
-| `backend/app/services/ai_chat.py` | 兼容对话及目标驱动单 Agent 的模型/工具批次、业务上下文重建和整理，复用查看、计划及版本化结果读取。 |
-| `backend/app/services/ai_tasks.py` | Agent 持久接受、批次轮转、快照与事件、结束和澄清、中止/恢复、任务级资源结算与暂停继续，以及关联计划/报告的等待唤醒。 |
+| `backend/app/services/ai_provider.py` | OpenAI 兼容与 Anthropic 模型调用协议、图文输入容量、流式用量采集及异常时可信统计保留。 |
+| `backend/app/services/ai_chat.py` | 兼容对话及目标驱动单 Agent 的模型/工具批次、答复与结束校验、业务上下文重建和整理，复用查看、计划及版本化结果读取。 |
+| `backend/app/services/ai_tasks.py` | Agent 持久接受、批次轮转、快照与事件、结束和澄清、调查补充与证据、采样和资源结算、中止与恢复，以及逐份计划和报告的等待唤醒。 |
 | `backend/app/services/ai_task_resources.py` | 根任务资源阻断计算、可信用量快照合并及单调时钟活跃区间并集计量。 |
+| `backend/app/services/ai_investigation.py` | 调查主题、历史回顾与实时查看的工具范围、逐项目标的证据及计划资格检查。 |
 | `backend/app/services/ai_command_policy.py` | AI 命令的有限语法分类、破坏性/间接执行拒绝及字面量命令重建。 |
-| `backend/app/services/ai_operations.py` | 查看命令直执行及已确认修改计划的共用 SSH 执行、互斥、取消和结果保存。 |
+| `backend/app/services/ai_operations.py` | 查看命令直执行及已确认修改计划的共用 SSH 执行、只读命令退出码判定、互斥、取消和结果保存。 |
 | `backend/app/services/ai_feature_models.py` | AI 对话与巡检汇报的模型选择、响应 token 额度配置管理。 |
 | `backend/app/api/v1/endpoints/ai.py` | AI 模型配置、会话与计划决定、兼容发送 SSE，以及持久任务创建、输入、恢复和只读事件接口。 |
 | `backend/app/api/__init__.py` | 声明 HTTP 接口包。 |
@@ -142,7 +146,7 @@
 | `backend/app/services/inspection_analysis_engine.py` | 巡检 AI 诊断与报告结果校验。 |
 | `backend/app/services/inspection_checks/__init__.py` | 巡检检查项注册、分发与共用校验。 |
 | `backend/app/services/inspection_checks/basic.py` | 主机基础信息采集与解析。 |
-| `backend/app/services/inspection_checks/resources.py` | 主机资源指标采集与阈值判定。 |
+| `backend/app/services/inspection_checks/resources.py` | 主机资源指标采集与阈值判定，光驱与 ISO 9660 仅保留容量明细。 |
 | `backend/app/services/inspection_checks/services.py` | systemd 服务状态采集与判定。 |
 | `backend/app/services/inspection_checks/network.py` | 主机网络地址与监听信息采集。 |
 | `backend/app/services/inspection_checks/logs.py` | 主机错误日志采集与过滤。 |
@@ -177,19 +181,22 @@
 | `frontend/src/api/ssh_keys.ts` | SSH 密钥管理接口调用。 |
 | `frontend/src/api/ssh_connections.ts` | SSH 连接测试接口调用。 |
 | `frontend/src/api/inspections.ts` | 巡检规则、任务与报告接口调用。 |
-| `frontend/src/api/ai.ts` | AI 配置、会话与操作接口调用。 |
+| `frontend/src/api/ai.ts` | AI 配置、会话、持久任务提交与控制、事件订阅及操作接口调用。 |
 | `frontend/src/types/ai.ts` | AI 模型、会话与操作类型定义。 |
 | `frontend/src/components/ChatProposalCard.vue` | AI 巡检计划展示与确认卡片。 |
 | `frontend/src/components/ChatOperationCard.vue` | AI 非巡检计划摘要与执行状态、确认弹窗及完整命令审阅；原始执行输出不在对话卡片展示。 |
 | `frontend/src/components/ChatTaskCard.vue` | 对话关联巡检任务的状态、AI 报告原位展开与巡检记录入口卡片。 |
 | `frontend/src/components/ChatInspectionDownloads.vue` | 助手回复中的巡检任务摘要、原始归档和 AI 分析报告下载入口。 |
+| `frontend/src/components/useAgentTask.ts` | 会话任务快照、按水位订阅、控制提交、区分提交待核对与状态读取失败。 |
+| `frontend/src/components/chatAttachments.ts` | 对话附件分类选择、校验、读取、多会话草稿与移除。 |
+| `frontend/src/components/ChatInvestigation.vue` | 暂停或中断时显示任务状态及继续操作。 |
 | `frontend/src/components/chatInspections.ts` | 同一会话内任务卡和下载入口共享的巡检任务、报告状态与轮询管理。 |
 | `frontend/src/components/inspectionDownloads.ts` | 巡检记录和对话共用的原始报告归档下载、AI 文字汇报导出及重复点击保护。 |
 | `frontend/src/components/DisclosurePanel.vue` | 共用可展开详情面板。 |
 | `frontend/src/components/ModelConnectionDialog.vue` | 模型连接新增与编辑弹窗；OpenAI 兼容连接可显式请求返回流式用量统计。 |
 | `frontend/src/components/FeatureModelsForm.vue` | AI 对话与巡检汇报模型选择、最大响应 token 配置表单。 |
-| `frontend/src/views/ChatView.vue` | AI 会话管理、消息编辑与重试、分支对话及流式回复页面。 |
-| `frontend/src/components/ChatSessionList.vue` | 会话列表展开与收起、置顶、重命名、归档及删除入口。 |
+| `frontend/src/views/ChatView.vue` | 专注对话工作区、会话草稿与阅读位置、消息编辑与重试、分支对话、统一输入与中止、后台任务及内嵌计划。新消息、编辑和重新回答通过持久任务提交，历史消息和计划按原归属处理。 |
+| `frontend/src/components/ChatSessionList.vue` | 会话标题搜索、列表展开与收起、置顶、重命名、归档及删除入口。 |
 | `frontend/src/components/ChatArchiveDialog.vue` | 已归档会话搜索、只读查看、取消归档和删除入口。 |
 | `frontend/src/views/ModelConnectionsView.vue` | 模型连接管理与能力测试页面。 |
 | `frontend/src/styles/ai.css` | AI 对话与模型配置样式。 |
@@ -206,7 +213,7 @@
 | `frontend/src/types/testStatus.ts` | 共用测试展示状态类型。 |
 | `frontend/src/types/executionStatus.ts` | 五类执行状态的前端展示键类型。 |
 | `frontend/src/components/ChatMessageItem.vue` | 对话消息、结果状态、原位编辑区域及复制、编辑、重试和分支操作入口。 |
-| `frontend/src/components/ChatReasoningPanel.vue` | 对话回复期间的实际处理阶段与模型公开思考文本的独立展示、展开及收起。 |
+| `frontend/src/components/ChatReasoningPanel.vue` | 正式对话仅按需展示默认折叠的公开思考文本，兼容旧原型传入的阶段提示。 |
 | `frontend/src/components/ChatMessageActionButton.vue` | 消息图标按钮、Tooltip 名称、禁用状态与键盘焦点。 |
 | `frontend/src/components/ChatMessageEditor.vue` | 已发送用户消息的原位编辑、校验与当前会话重新生成表单。 |
 | `frontend/src/components/ChatMarkdownContent.vue` | AI 回复的安全 Markdown 渲染与表格展示。 |
@@ -231,7 +238,7 @@
 | `frontend/src/components/workspace.ts` | 工作区标签、导航与页面状态管理。 |
 | `frontend/src/env.d.ts` | 补充 Vite 环境变量的 TypeScript 类型声明。 |
 | `frontend/src/main.ts` | Vue 应用启动入口。 |
-| `frontend/src/router/index.ts` | 前端页面路由配置。 |
+| `frontend/src/router/index.ts` | 前端页面路由配置。`/ai/chat` 通过 `persistentTasks` 启用持久任务入口。 |
 | `frontend/src/styles/main.css` | 全局样式变量与 Element Plus 样式覆盖。 |
 | `frontend/src/styles/console.css` | 控制台布局与工作区样式。 |
 | `frontend/src/styles/ui.css` | 业务共用界面组件样式。 |

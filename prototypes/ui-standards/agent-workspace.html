@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>autops · 对话布局对比</title>
+<style>
+:root {
+  --ui-primary: #4F46E5;
+  --ui-primary-hover: #4338CA;
+  --ui-primary-active: #3730A3;
+  --ui-primary-soft: #EEECFF;
+  --ui-on-primary: #FFFFFF;
+  --ui-ai: #7C3AED;
+  --ui-ai-soft: #F5F3FF;
+  --ui-header-bg: #FFFFFF;
+  --ui-header-text: #20243E;
+  --ui-sidebar-bg: #F7F7FE;
+  --ui-canvas: #F8FAFF;
+  --ui-surface: #FFFFFF;
+  --ui-surface-muted: #F0F1FA;
+  --ui-row-hover: #F4F3FF;
+  --ui-text: #20243E;
+  --ui-text-secondary: #59617C;
+  --ui-text-muted: #626A82;
+  --ui-border: #DCDEED;
+  --ui-control-border: #8187A0;
+  --ui-disabled-bg: #EEEFF6;
+  --ui-disabled-text: #59617C;
+  --ui-overlay: rgba(32, 36, 62, 0.38);
+  --ui-success: #287348;
+  --ui-success-soft: #EAF4ED;
+  --ui-info: #315F89;
+  --ui-info-soft: #EAF1F7;
+  --ui-warning: #8A5C10;
+  --ui-warning-soft: #FBF3DF;
+  --ui-danger: #B13737;
+  --ui-danger-soft: #FAECEC;
+  --ui-risk-warning-fg: #C2410C;
+  --ui-risk-warning-bg: #FFF7ED;
+
+  --ui-status-not-started-fg: var(--ui-text-secondary);
+  --ui-status-not-started-bg: var(--ui-surface-muted);
+  --ui-status-in-progress-fg: var(--ui-info);
+  --ui-status-in-progress-bg: var(--ui-info-soft);
+  --ui-status-completed-fg: var(--ui-success);
+  --ui-status-completed-bg: var(--ui-success-soft);
+  --ui-status-incomplete-fg: var(--ui-danger);
+  --ui-status-incomplete-bg: var(--ui-danger-soft);
+  --ui-status-aborted-fg: var(--ui-warning);
+  --ui-status-aborted-bg: var(--ui-warning-soft);
+
+  --ui-font-size-base: 0.875rem;
+  --ui-font-size-small: 0.75rem;
+  --ui-font-size-title: 1.25rem;
+  --ui-font-size-section: 1rem;
+  --ui-font-size-code: 0.8125rem;
+  --ui-line-height-base: 1.375rem;
+  --ui-line-height-small: 1.25rem;
+  --ui-line-height-title: 1.75rem;
+  --ui-line-height-section: 1.5rem;
+  --ui-line-height-code: 1.25rem;
+  --ui-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-6: 24px;
+  --ui-space-8: 32px;
+  --ui-control-height: 32px;
+  --ui-inline-control-height: 28px;
+  --ui-control-radius: 4px;
+  --ui-panel-radius: 8px;
+  --ui-focus-width: 2px;
+  --ui-focus-offset: -3px;
+  --ui-icon-size: 16px;
+  --ui-icon-action-size: 20px;
+  --ui-icon-control-size: 32px;
+  --ui-page-padding: 16px;
+  --ui-panel-padding: 16px;
+  --ui-field-gap: 16px;
+  --ui-module-gap: 16px;
+  --ui-header-height: 48px;
+  --ui-sidebar-width: 220px;
+  --ui-sidebar-collapsed-width: 64px;
+  --ui-tabs-height: 40px;
+  --ui-menu-item-height: 36px;
+  --ui-table-row-height: 40px;
+  --ui-dialog-width: 640px;
+  --ui-confirm-width: 440px;
+  --ui-dialog-padding: 24px;
+  --ui-z-header: 20;
+  --ui-z-tabs: 19;
+  --ui-transition-duration: 200ms;
+  --ui-transition-duration-fast: 150ms;
+  --ui-font: "Open Sans", "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing:border-box }
+[hidden] {display:none !important}
+body,h1,h2,p,ul {margin:0}
+body {height:100dvh;display:grid;grid-template-rows:var(--ui-header-height) minmax(0,1fr);font:var(--ui-font-size-base)/var(--ui-line-height-base) var(--ui-font);color:var(--ui-text);background:var(--ui-canvas)}
+h1,h2 {font-weight:600;overflow-wrap:anywhere;text-wrap:pretty}
+h1,.brand {font-size:var(--ui-font-size-title);line-height:var(--ui-line-height-title)}
+h2 {font-size:var(--ui-font-size-section);line-height:var(--ui-line-height-section)}
+small,.small,.group,summary {font-size:var(--ui-font-size-small);line-height:var(--ui-line-height-small);color:var(--ui-text-muted)}
+button,input,textarea {font:inherit;color:inherit;min-width:0}
+button,summary {cursor:pointer;touch-action:manipulation}
+button {border:1px solid transparent;background:transparent;border-radius:var(--ui-control-radius);display:inline-flex;align-items:center;justify-content:center;gap:var(--ui-space-2);min-height:var(--ui-control-height);padding:4px 8px;transition:background-color var(--ui-transition-duration-fast),color var(--ui-transition-duration-fast)}
+button:hover:not(:disabled),summary:hover {background:var(--ui-row-hover);color:var(--ui-primary-hover)}
+button:active:not(:disabled) {color:var(--ui-primary-active)}
+button:disabled {cursor:default;color:var(--ui-disabled-text);background:var(--ui-disabled-bg)}
+button.primary {background:var(--ui-primary);color:var(--ui-on-primary);padding-inline:12px}
+button.primary:hover:not(:disabled) {background:var(--ui-primary-hover);color:white}
+button.primary:active:not(:disabled) {background:var(--ui-primary-active)}
+button.primary:disabled {background:var(--ui-disabled-bg);color:var(--ui-disabled-text)}
+button.danger,.error {color:var(--ui-danger)}
+button.danger:hover:not(:disabled) {background:var(--ui-danger-soft);color:var(--ui-danger)}
+:focus-visible,.entry:focus-within {outline:var(--ui-focus-width) solid var(--ui-primary);outline-offset:var(--ui-focus-offset)}
+.skip {position:absolute;top:-80px;background:white;padding:8px;z-index:30}
+.skip:focus {top:0}
+svg {width:var(--ui-icon-size);height:var(--ui-icon-size);flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.icon {width:var(--ui-icon-control-size);padding:0;flex:none}
+.icon svg,.brand svg {width:var(--ui-icon-action-size);height:var(--ui-icon-action-size)}
+header,.row,.line,.brand,.tabs,.tab,.session,.group {display:flex;align-items:center;gap:var(--ui-space-2);min-width:0}
+header,.line,.group {justify-content:space-between}
+.row,.line {flex-wrap:wrap}
+header {background:var(--ui-header-bg);padding-inline:var(--ui-page-padding);border-bottom:1px solid var(--ui-border);z-index:var(--ui-z-header)}
+.brand {font-weight:600;letter-spacing:-.04em;color:var(--ui-header-text)}
+.mark {display:grid;place-items:center;background:var(--ui-primary);color:white;width:32px;height:32px;border-radius:var(--ui-panel-radius)}
+#layouts {display:flex;gap:4px;background:var(--ui-sidebar-bg);border-radius:var(--ui-panel-radius);padding:4px}
+#demo {position:relative}
+#demo summary {padding:4px 8px;color:var(--ui-text-secondary)}
+#demoControls {position:absolute;right:0;top:100%;min-width:172px;padding:8px;display:grid;gap:4px;box-shadow:0 8px 24px #20243e14}
+#demoControls button {justify-content:flex-start}
+#layouts button,.compact {min-height:var(--ui-inline-control-height);padding:2px 8px}
+#layouts [aria-pressed=true] {background:var(--ui-surface);color:var(--ui-primary);font-weight:600;box-shadow:0 0 0 1px var(--ui-border)}
+.shell {display:grid;grid-template-columns:var(--ui-sidebar-collapsed-width) minmax(0,1fr);min-height:0}
+.shell.wide {grid-template-columns:var(--ui-sidebar-width) minmax(0,1fr)}
+.rail {display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px 8px;background:var(--ui-sidebar-bg);border-right:1px solid var(--ui-border);overflow:auto}
+.rail button {min-height:var(--ui-menu-item-height);width:100%;position:relative}
+.rail button svg {width:20px;height:20px}
+.rail [aria-current=page] {background:var(--ui-primary-soft);color:var(--ui-primary)}
+.rail [aria-current=page]::before {content:'';position:absolute;left:-9px;top:0;bottom:0;width:3px;background:var(--ui-primary)}
+.shell:not(.wide) .rail span {display:none}
+.wide .rail button {justify-content:flex-start;gap:12px}
+.rail hr {border:0;border-top:1px solid var(--ui-border);margin:0;width:80%}
+.bottom {margin-top:auto}
+.workspace {display:grid;grid-template-rows:var(--ui-tabs-height) minmax(0,1fr);min-height:0;min-width:0}
+.tabs {background:var(--ui-surface-muted);border-bottom:1px solid var(--ui-border);padding:0 16px 0 12px;justify-content:space-between;z-index:var(--ui-z-tabs)}
+.tab {align-self:stretch;background:white;box-shadow:inset 0 -2px var(--ui-primary);padding:0 16px;color:var(--ui-primary)}
+main {display:flex;min-height:0;min-width:0;padding:var(--ui-page-padding);gap:var(--ui-module-gap)}
+.panel {background:var(--ui-surface);border:1px solid var(--ui-border);border-radius:var(--ui-panel-radius);min-width:0;min-height:0;overflow:hidden}
+#library {width:clamp(216px,19%,280px);flex:none;padding:var(--ui-panel-padding) 8px;display:flex;flex-direction:column;gap:16px}
+#library>.line {padding-inline:8px}
+#new {justify-content:flex-start;background:var(--ui-primary-soft);color:var(--ui-primary);font-weight:600}
+#new:hover {background:var(--ui-row-hover)}
+#sessionList {overflow:auto;min-height:0}
+.session {gap:0;border-radius:var(--ui-control-radius);padding-right:4px}
+.session:hover {background:var(--ui-row-hover)}
+.session:has([aria-current=true]),#outline [aria-current=true] {background:var(--ui-surface-muted);font-weight:600}
+.session button:first-child {justify-content:flex-start;flex:1;min-height:36px}
+.truncate {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.session button:last-child {visibility:hidden}
+.session:is(:hover,:focus-within) button:last-child {visibility:visible}
+.group {padding:0 8px;margin-bottom:4px}
+.group:not(:first-child) {margin-top:16px}
+#conversation {flex:1;display:flex;flex-direction:column}
+.heading {border-bottom:1px solid var(--ui-border);padding:12px 16px;gap:8px}
+.heading .row:first-child {flex:1;flex-wrap:nowrap}
+.heading h1 {min-width:0}
+#work {display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:'history' 'composer'}
+#work.c {grid-template-columns:clamp(200px,23%,320px) minmax(0,1fr);grid-template-areas:'outline history' 'outline composer'}
+#outline {grid-area:outline;overflow:auto;background:var(--ui-canvas);padding:16px;border-right:1px solid var(--ui-border)}
+#outline button {width:100%;text-align:left;justify-content:flex-start;align-items:baseline;margin-top:8px;overflow-wrap:anywhere}
+#outline button small {flex:none;font:var(--ui-font-size-code)/var(--ui-line-height-code) var(--ui-font-mono)}
+#history {grid-area:history;overflow:auto;scrollbar-gutter:stable both-edges;padding:24px 16px 16px;overscroll-behavior:contain}
+#log,#decision,.composeInner {width:min(100%,800px);margin-inline:auto}
+article {display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:24px;overflow-wrap:anywhere}
+article.mine {align-items:flex-end;margin-bottom:16px}
+.bubble {white-space:pre-wrap;max-width:100%;text-wrap:pretty;line-height:var(--ui-line-height-base)}
+.mine .bubble {padding:8px 12px;border-radius:var(--ui-panel-radius);background:var(--ui-primary-soft);max-width:88%}
+.role {color:var(--ui-ai);font-weight:600}
+.result {background:var(--ui-ai-soft);padding:12px 16px;border-radius:var(--ui-panel-radius);width:100%}
+code,pre {font:var(--ui-font-size-code)/var(--ui-line-height-code) var(--ui-font-mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:pre-wrap}
+code {background:var(--ui-surface-muted);padding:2px 4px;border-radius:4px}
+pre {padding:12px;background:var(--ui-canvas);border:1px solid var(--ui-border);border-radius:4px}
+#decision:not(:empty) {display:grid;gap:12px;margin-block:16px;overflow-wrap:anywhere}
+#recent {display:flex;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--ui-border);min-width:0;overflow-x:auto}
+#recent button {flex:none;max-width:220px}
+#recent [aria-current=true] {background:var(--ui-primary-soft);color:var(--ui-primary);font-weight:600}
+#work.b #log,#work.b #decision,#work.b .composeInner {max-width:720px}
+.risk {color:var(--ui-warning);background:var(--ui-warning-soft)}
+.link {color:var(--ui-primary)}
+#composer {grid-area:composer;padding:8px 16px 16px;overflow:auto;max-height:43vh}
+.entry {border:1px solid var(--ui-control-border);border-radius:var(--ui-panel-radius);padding:8px 12px;display:grid;gap:4px;background:white}
+textarea {width:100%;resize:none;padding:0;border:0;line-height:var(--ui-line-height-base);height:48px;field-sizing:content;min-height:44px;max-height:132px}
+textarea:focus-visible {outline:none}
+textarea::placeholder,input::placeholder {color:var(--ui-text-muted)}
+#suggestions {margin-bottom:8px}
+#suggestions button {border:1px solid var(--ui-border);font-size:var(--ui-font-size-small);color:var(--ui-text-secondary);min-height:28px;padding:2px 8px}
+#suggestions button:hover {color:var(--ui-primary-hover);border-color:var(--ui-control-border)}
+#entryFields {display:grid;gap:4px}
+#limits:not([open]) {display:none}
+#limits {padding:8px;background:var(--ui-canvas);border-radius:4px}
+#limits .row {margin-top:8px}
+input {width:100%;height:32px;border:1px solid var(--ui-control-border);border-radius:4px;padding:4px 8px;background:white}
+input[type=number] {width:108px}
+[aria-invalid=true] {border-color:var(--ui-danger)}
+dialog {width:min(var(--ui-dialog-width),92vw);border:1px solid var(--ui-border);border-radius:var(--ui-panel-radius);padding:var(--ui-dialog-padding);color:inherit;max-height:85vh;overscroll-behavior:contain}
+dialog::backdrop {background:var(--ui-overlay)}
+#body {margin-block:16px;display:grid;gap:12px;overflow-wrap:anywhere}
+#body button {justify-content:flex-start;text-align:left}
+#decisions {justify-content:flex-end}
+.risk {padding:8px}
+#empty {text-align:center;padding:32px 16px}
+#empty h2 {margin:16px 0 8px;font-size:var(--ui-font-size-title)}
+#empty .mark {margin:auto}
+@media(prefers-reduced-motion:reduce){* {transition:none}}
+#notice:empty {display:none}
+#body button {overflow-wrap:anywhere}
+#sessionList {flex:1}
+#body .line button:first-child {flex:1}
+#work.c #log {padding-top:16px}
+#history:focus-visible {outline-offset:-3px}
+#title:focus-visible {outline:2px solid var(--ui-primary);outline-offset:2px}
+#log article:last-child {margin-bottom:16px}
+#suggestions button {text-align:left}
+#suggestions button:focus-visible {color:var(--ui-primary)}
+#body > .row {gap:16px}
+#matches {max-height:48vh;overflow:auto}
+#library .session .icon {width:28px}
+#composer .entry:has([aria-invalid=true]) {border-color:var(--ui-danger)}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到对话</a>
+<header>
+  <div class="brand"><span class="mark" data-icon="terminal"></span>autops</div>
+  <div id="layouts" role="group" aria-label="对比布局">
+    <button data-layout="a" data-icon="panel">A　专注对话</button>
+    <button data-layout="b" data-icon="split">B　会话横栏</button>
+    <button data-layout="c" data-icon="list">C　分轮阅读</button>
+  </div>
+  <details id="demo">
+    <summary>离线演示</summary>
+    <div class="panel" id="demoControls">
+      <button id="simulateUnknown" hidden>模拟结果未知</button>
+      <button id="restart" data-icon="reset">重演本场景</button>
+      <button id="guide" data-icon="info">布局说明</button>
+    </div>
+  </details>
+</header>
+<div class="shell" id="shell">
+  <nav class="rail" aria-label="控制台">
+    <button id="railToggle" aria-expanded="false" aria-controls="railLabels" data-icon="menu" title="切换导航" aria-label="切换导航"><span id="railLabels">控制台</span></button>
+    <hr>
+    <button id="chatHome" aria-current="page" data-icon="chat" title="AI 对话" aria-label="AI 对话"><span>AI 对话</span></button>
+    <button id="assets" data-icon="server" title="主机管理" aria-label="主机管理"><span>主机管理</span></button>
+    <button id="inspections" data-icon="checklist" title="巡检记录" aria-label="巡检记录"><span>巡检记录</span></button>
+    <button id="help" class="bottom" data-icon="keys" title="键盘操作" aria-label="键盘操作"><span>键盘操作</span></button>
+  </nav>
+  <div class="workspace">
+    <div class="tabs"><span class="tab" data-icon="chat">AI 对话</span><small>模拟数据</small></div>
+    <main id="main" tabindex="-1">
+      <aside class="panel" id="library" aria-label="会话列表">
+        <div class="line"><h2>会话</h2><button class="icon" id="search" data-icon="search" aria-label="查找会话" title="查找会话 Ctrl + K"></button></div>
+        <button id="new" data-icon="edit">新对话</button>
+        <div id="sessionList"></div>
+        <button class="bottom" id="archive" data-icon="archive">已归档会话</button>
+      </aside>
+      <section class="panel" id="conversation" aria-labelledby="title">
+        <div class="line heading">
+          <div class="row"><button id="libraryToggle" class="icon" data-icon="panel" aria-controls="library" aria-label="切换会话列表" title="切换会话列表"></button><h1 id="title"></h1></div>
+          <div class="row"><button id="finder" data-icon="search" class="small">切换会话</button><button id="latest" data-icon="down" class="small">回到最新</button><button id="moreMenu" data-icon="dots" class="icon" aria-label="会话操作" title="会话操作"></button></div>
+        </div>
+        <nav id="recent" aria-label="最近会话" hidden></nav>
+        <div id="work">
+          <nav id="outline" aria-label="按轮次阅读" hidden></nav>
+          <section id="history" aria-label="对话记录" tabindex="0"><div id="log" aria-live="off"></div><div id="decision" role="status"></div></section>
+          <form id="composer" novalidate>
+            <div class="composeInner">
+              <p id="notice" class="small" role="status"></p>
+              <div class="row" id="suggestions" aria-label="示例消息"></div>
+              <div class="entry">
+                <div id="entryFields">
+                <label for="message" id="prompt" class="small"></label>
+                <textarea name="message" id="message" autocomplete="off" spellcheck="false" aria-describedby="error hint" placeholder="选择示例，或输入 / 查看可用操作…"></textarea>
+                <div id="error" class="error" role="alert"></div>
+                <details id="limits"><summary>本次额度</summary><div class="row">
+                  <label for="seconds">活跃时长（秒）</label><input type="number" name="seconds" id="seconds" min="1" autocomplete="off" aria-describedby="fieldError">
+                  <label for="tokens">Token</label><input type="number" name="tokens" id="tokens" min="1" autocomplete="off" aria-describedby="fieldError">
+                  <small>留空表示不限</small>
+                </div><div id="fieldError" class="error" role="alert"></div></details>
+                </div>
+                <div class="line"><div class="row"><button type="button" id="commands" data-icon="plus" class="icon" aria-label="可用操作" title="可用操作 /"></button><small id="hint">Enter 发送 · Shift + Enter 换行</small></div><div class="row"><button id="stop" type="button" class="icon danger" data-icon="stop" aria-label="中止" title="中止" hidden></button><button id="send" type="submit" class="primary">发送</button></div></div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<dialog id="dialog" aria-labelledby="dialogTitle"><h2 id="dialogTitle"></h2><div id="body"></div><div class="row" id="decisions"></div></dialog>
+<script>
+'use strict';
+const paths = {
+ terminal:'M4 5l7 7-7 7M13 19h7', panel:'M3 4h18v16H3zM9 4v16', split:'M3 4h18v16H3zM15 4v16M6 9h6M6 13h4',
+ list:'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1', menu:'M3 5h18M3 12h18M3 19h18',
+ reset:'M3 4v6h6M3 10a9 9 0 1 1 2 8',chat:'M6 4h12q3 0 3 3v8q0 3-3 3H9l-5 3v-4q-1-1-1-3V7q0-3 3-3zM8 9h8M8 13h5',
+ server:'M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1',checklist:'M9 4H5v17h14V4h-4M9 2h6v4H9zM8 13l3 3 5-6',
+ keys:'M2 5h20v14H2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8',
+ exit:'M11 4H4v16h7M9 12h12m-5-5 5 5-5 5',info:'M12 3a9 9 0 1 0 .01 0M12 11v5M12 8h.01',
+ search:'M10 3a7 7 0 1 0 .01 0M15 15l6 6',edit:'M12 4H4v16h16v-8M10 14l1-4 8-8 3 3-8 8z',
+ archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',down:'M12 4v16m-6-6 6 6 6-6',dots:'M5 12h.4M12 12h.4M19 12h.4',
+ stop:'M6 6h12v12H6z',plus:'M12 4v16M4 12h16',up:'M12 20V4m-6 6 6-6 6 6',check:'M4 12l5 5L20 6',
+ clock:'M12 3a9 9 0 1 0 .01 0M12 7v5l4 2',star:'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
+ pin:'M15 3l6 6-3 1-4 4v5l-9-9h5l4-4zM9 15l-6 6',copy:'M8 8h12v13H8zM4 16H3V3h12v1'
+};
+function icon(name) {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  const path=document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d',paths[name]);
+  svg.append(path);
+  return svg;
+}
+for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.dataset.icon));
+const byId = id => document.getElementById(id);
+const work = byId('work');
+const historyPane = byId('history');
+const message = byId('message');
+const modal = byId('dialog');
+const scenes = {
+  image:['光盘镜像与进程占用','请检查镜像是否在使用，我想取消挂载。'],
+  identity:['识别安装镜像','这个镜像是什么？'],
+  chat:['日常问答',''],
+  scope:['应用访问超时','查一下应用访问超时的原因。'],
+  plan:['日志归档与开机自启','在 166 创建日志归档目录，给 167 的 Nginx 设置开机自启。执行后分别核实。'],
+  cpu:['CPU 持续高负载','看看 166 的 CPU 是不是持续偏高。'],
+  wait:['巡检报告解读','巡检完成后帮我分析两台服务器的异常。'],
+  quota:['磁盘容量检查','检查 166 和 167 的磁盘容量。'],
+  interrupt:['根分区使用率对比','对比两台服务器的磁盘使用率。'],
+  unknown:['166 磁盘使用情况','检查 166 的磁盘使用情况。'],
+  failed:['磁盘空间不足','检查两台服务器的磁盘使用情况。']
+};
+const plans = [
+  ['192.168.94.166','创建日志归档目录','mkdir /var/log/archive','将在目标主机新建目录。'],
+  ['192.168.94.167','设置 Nginx 开机自启','systemctl enable nginx.service','下次系统启动时将自动启动 Nginx。']
+];
+const sessions=new Map();
+let scene='image';
+let state;
+let layout='a';
+function add(text,mine=false,chat=state) {
+  chat.log.push({text,mine});
+}
+function button(parent, label, action, style = '') {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.textContent = label;
+  item.className = style;
+  item.onclick = action;
+  parent.append(item);
+  return item;
+}
+function initial(key) {
+  const phases={image:'checking',identity:'identity',scope:'clarify',plan:'approval',cpu:'sampling',wait:'report',quota:'paused',interrupt:'interrupted',unknown:'unknown',failed:'failed',chat:'idle'};
+  state={phase:key.startsWith('local')?'idle':phases[key],log:[],hosts:['166','167'],plan:0,
+    draft:'',fields:['',''],limitOpen:false,tokens:0,seconds:0,tokenLimit:null,timeLimit:null};
+  if(key==='image'||key==='identity') {
+    add('帮我巡检应用服务器。',true);
+    add('4 台主机已完成巡检。166 和 167 的 /cdrom 使用率均为 100%。');
+    add('166 和 167 的 CDROM 有挂载吗？为什么占用 100%？',true);
+    add('两台主机的 /dev/sr0 都挂载在 /cdrom。只读光盘镜像通常显示为 100%，系统盘剩余空间需要单独查看。');
+  }
+  if(key==='image') {
+    add('这个镜像是什么？',true);
+    add('两台挂载的都是虚拟机工具安装盘，卷标为 VM_TOOLS。');
+  }
+  if(key==='quota'||key==='interrupt')state.resume='disk';
+  if(key==='quota') {state.tokens=4050;state.tokenLimit=4000}
+  if(scenes[key][1])add(scenes[key][1],true);
+  if(key==='failed')add('166 的根分区使用率为 72%。167 的结果未知。');
+  sessions.set(key,state);
+}
+const running=['checking','identity','sampling','logs','database','service','disk','accepted','report','executing'];
+const terminal=['done','partial','failed','cancelled','uncertain'];
+function finish(text,phase='done',chat=state) {
+  chat.phase=phase;
+  add(text,false,chat);
+}
+function usage(host) {
+  if(host==='167')return '167 上的 backup-agent（PID 2416）正在读取镜像文件。';
+  if(host==='168')return '168 没有挂载 /cdrom。';
+  return '166 在本次检查范围内未发现进程占用。';
+}
+function complete(chat) {
+  if(chat.phase!=='executing') {
+    chat.tokens+=350;
+    chat.seconds+=3;
+    if((chat.timeLimit && chat.seconds>=chat.timeLimit)||(chat.tokenLimit && chat.tokens>=chat.tokenLimit)) {
+      chat.resume=chat.phase;
+      chat.phase='paused';
+      return;
+    }
+  }
+  switch(chat.phase) {
+    case 'checking': {
+      chat.lastImage=chat.hosts.map(usage).join('\n');
+      chat.checked167=chat.hosts.includes('167');
+      const note=chat.checkOnly?'':'\n当前不支持取消挂载，未执行卸载。';
+      finish(chat.lastImage+note,chat.checkOnly?'done':'partial',chat);
+      break;
+    }
+    case 'identity':finish('166 和 167 都挂载了虚拟机工具安装盘，卷标为 VM_TOOLS。','done',chat);break;
+    case 'sampling':finish('166 的 CPU 在 30 秒内连续 4 次超过 90%，主要消耗来自 Java 进程。长期趋势还需历史数据。','done',chat);break;
+    case 'logs':chat.phase='expand';break;
+    case 'database':finish(chat.source+' 访问超时与 167 的数据库连接数达到上限发生在同一时段，可能是连接资源不足。','done',chat);break;
+    case 'executing':
+      if(chat.plan===0) {
+        add('166 的归档目录已创建并核实。',false,chat);
+        chat.plan=1;
+        chat.phase='approval';
+      } else finish('167 的 Nginx 已设置为开机自启，核实通过。','done',chat);
+      break;
+    case 'report':case 'disk':finish('166 的根分区使用率为 72%，167 为 91%，相差 19 个百分点。','done',chat);break;
+    case 'service':finish('166 的 Nginx 正在运行，已连续运行 12 天。','done',chat);break;
+    case 'accepted':finish('166 的根分区使用率为 72%。','done',chat);break;
+  }
+}
+// 离线回复按会话独立完成，阅读其他对话不会中止已发送的问题。
+function schedule(chat) {
+  if(!running.includes(chat.phase)||chat.timer)return;
+  chat.timer=setTimeout(()=>{
+    chat.timer=null;
+    complete(chat);
+    if(state!==chat){chat.scroll=undefined;return}
+    if(modal.open && byId('dialogTitle').textContent==='可用操作') modal.close();
+    const follow=historyPane.scrollHeight-historyPane.clientHeight-historyPane.scrollTop<24;
+    paint(follow);
+  },chat.phase==='executing'?5000:2400);
+}
+function usageSummary() {
+  return '本次已使用 '+state.seconds+' 秒、'+state.tokens+' Token';
+}
+function openDialog(title,content) {
+  byId('dialogTitle').textContent=title;
+  byId('body').innerHTML=content;
+  byId('decisions').replaceChildren();
+  button(byId('decisions'),'关闭',()=>modal.close());
+  modal.showModal();
+}
+function decide(label,callback,style='primary') {
+  button(byId('decisions'),label,()=>{
+    callback();
+    modal.close();
+    paint(true);
+  },style);
+}
+function reviewPlan() {
+  const [host,name,command,risk]=plans[state.plan];
+  openDialog(name,'<p>目标主机　'+host+'</p><pre>'+command+'</pre><p>'+risk+'</p><p class="risk">失败、部分完成或结果未知时停止后续执行，不自动重试。中止或断连不代表回滚，远端命令可能已执行。</p>');
+  decide('拒绝',()=>{
+    const reason = state.plan===0?'第一份计划已拒绝，两项修改均未执行。':'已创建并核实归档目录。第二份计划已拒绝，开机自启未变更。';
+    finish(reason,'partial');
+  },'danger');
+  decide('确认并执行',()=>{
+    state.phase='executing';
+  });
+}
+function adjust() {
+  openDialog('调整本次额度','<p>'+usageSummary()+'</p><p>填写高于累计用量的新上限。累计消耗继续保留。</p><div class="row" id="fields"></div><p class="error" id="limitError" role="alert"></p>');
+  const blocked=[];
+  for (const [limit,used,label] of [['timeLimit','seconds','活跃秒数'],['tokenLimit','tokens','Token']]) {
+    if (!state[limit] || state[used]<state[limit]) continue;
+    const field=document.createElement('label');
+    field.textContent=label+' ';
+    const input=document.createElement('input');
+    input.type='number';
+    input.id=limit;
+    input.name=limit;
+    field.htmlFor=limit;
+    input.autocomplete='off';
+    input.min=state[used]+1;
+    input.required=true;
+    input.setAttribute('aria-describedby','limitError');
+    field.append(input);
+    byId('fields').append(field);
+    blocked.push(input);
+  }
+  button(byId('decisions'),'调整并继续',()=>{
+    for (const input of blocked) {
+      input.setAttribute('aria-invalid',String(!input.validity.valid));
+      if (!input.validity.valid) {
+        byId('limitError').textContent='请输入至少 '+input.min+' 的整数。';
+        input.focus();
+        return;
+      }
+    }
+    for (const input of blocked) state[input.name]=input.valueAsNumber;
+    resume();
+    modal.close();
+    paint(true);
+  },'primary');
+  decide('关闭已达额的限制并继续',()=>{
+    for (const input of blocked) state[input.name]=null;
+    resume();
+  },'link');
+}
+function resume() {
+  state.phase=state.resume;
+}
+function choices() {
+  if (state.phase==='checking') {
+    const options=['优先检查进程引用'];
+    if (!state.hosts.includes('168')) options.push('加上 168');
+    if (state.hosts.length>1) {
+      for (const host of state.hosts) options.push('只查 '+host);
+    }
+    if (!state.hosts.includes('168')) options.push('改查 168');
+    return options;
+  }
+  if (state.phase==='clarify') return ['检查 166','检查 168'];
+  if (state.phase==='expand') return ['加入 167','只查原主机'];
+  if (state.phase==='sampling') return ['重点看 Java 进程'];
+  if (running.includes(state.phase) && state.phase!=='executing') return ['只读查看'];
+  if (state.phase==='idle'||terminal.includes(state.phase)) {
+    if (scene==='image'||scene==='identity'||state.lastImage) {
+      const options=['重新检查占用','为什么显示 100%？'];
+      if (state.lastImage) options.unshift('查看上次占用依据');
+      else options.unshift(scenes.image[1]);
+      if (state.checked167) options.unshift('167 是哪个进程在使用？');
+      return options;
+    }
+    return ['为什么显示 100%？','166 的 Nginx 在运行吗？','这个镜像是什么？','重新检查占用'];
+  }
+  return [];
+}
+function invalid(input,text) {
+  input.setAttribute('aria-invalid','true');
+  if (input!==message) byId('limits').open=true;
+  byId(input===message?'error':'fieldError').textContent=text;
+  input.focus();
+}
+function clearError() {
+  byId('error').textContent='';
+  byId('fieldError').textContent='';
+  for (const input of [message,byId('seconds'),byId('tokens')]) input.removeAttribute('aria-invalid');
+}
+function submit(text) {
+  clearError();
+  if (!choices().includes(text)) return invalid(message,'点击 + 选择一条示例消息。');
+  if (terminal.includes(state.phase)||state.phase==='idle') {
+    for (const input of [byId('seconds'),byId('tokens')]) {
+      if (!input.validity.valid) return invalid(input,'请输入大于 0 的整数，或留空。');
+    }
+    state.timeLimit=Number(byId('seconds').value)||null;
+    state.tokenLimit=Number(byId('tokens').value)||null;
+    state.seconds=0;
+    state.tokens=0;
+    byId('limits').open=false;
+    byId('seconds').value='';
+    byId('tokens').value='';
+  }
+  clearTimeout(state.timer);
+  state.timer=null;
+  if (scene.startsWith('local') && !state.log.length && titles.get(scene)==='新对话') {
+    titles.set(scene,text);renderSessions();
+  }
+  selectedTurn=-1;
+  add(text,true);
+  message.value='';
+  switch(text) {
+    case '这个镜像是什么？':
+      state.phase='identity';break;
+    case '检查 166': case '检查 168':
+      state.source=text.slice(-3);
+      state.phase='logs';
+      break;
+    case '加入 167': state.phase='database'; break;
+    case '只查原主机':
+      finish(state.source+' 连接数据库超时。未检查数据库主机，原因尚未确认。','partial');
+      break;
+    case '加上 168': state.hosts.push('168'); break;
+    case '只查 166': case '只查 167': case '只查 168': case '改查 168':
+      state.hosts=[text.slice(-3)];
+      break;
+    case scenes.image[1]:
+    case '重新检查占用':
+      state.checkOnly=text==='重新检查占用';
+      state.phase='checking';
+      break;
+    case '167 是哪个进程在使用？': finish('上次检查时，167 上的 backup-agent（PID 2416）正在读取 /cdrom/tools/manifest.txt。'); break;
+    case '查看上次占用依据': finish('上次检查记录（历史）\n'+state.lastImage); break;
+    case '为什么显示 100%？': finish('ISO9660 光盘镜像通常将全部容量计为已用。系统盘剩余空间需要单独查看。'); break;
+    case '166 的 Nginx 在运行吗？': state.phase='service'; break;
+    case '重点看 Java 进程':case '优先检查进程引用':case '只读查看':break;
+  }
+  paint(true);
+}
+const titles=new Map(Object.entries(scenes).map(([key,[title]])=>[key,title]));
+titles.set('image','光盘镜像与进程占用');
+const pins=new Set(['image']);
+const archived=new Set();
+const folders={a:true,b:false,c:false};
+let selectedTurn=-1;
+let counter=0;
+const outline=byId('outline');
+function line(tag,text,style='') {
+  const el=document.createElement(tag);
+  el.className=style;
+  el.textContent=text;
+  return el;
+}
+function iconButton(parent,name,label,action) {
+  const el=button(parent,'',action,'icon');
+  el.title=label;
+  el.setAttribute('aria-label',label);
+  el.append(icon(name));
+  return el;
+}
+function showLibrary(show) {
+  folders[layout]=show;
+  byId('library').hidden=!show;
+  byId('finder').hidden=show;
+  byId('libraryToggle').setAttribute('aria-expanded',String(show));
+}
+function newChat() {
+  const key='local'+(++counter);
+  scenes[key]=['新对话',''];
+  titles.set(key,'新对话');
+  choose(key);
+  message.focus();
+}
+function renderSessions() {
+  const list=byId('sessionList');
+  list.replaceChildren();
+  const active=[...titles.keys()].filter(key=>!archived.has(key));
+  const regular=active.filter(key=>!pins.has(key)).sort((a,b)=>Number(b===scene)-Number(a===scene));
+  const groups=[['置顶',[...pins]],['会话记录',regular]];
+  const recent=byId('recent');
+  recent.replaceChildren();
+  iconButton(recent,'plus','新对话',newChat);
+  for(const key of [...sessions.keys()].reverse().filter(k=>!archived.has(k)).concat(active.filter(k=>!sessions.has(k))).slice(0,5)){
+    const tab=button(recent,'',()=>choose(key),'compact');
+    tab.append(line('span',titles.get(key),'truncate'));
+    tab.title=titles.get(key);
+    tab.setAttribute('aria-current',String(key===scene));
+  }
+  for (const [name,keys] of groups) {
+    if (!keys.length) continue;
+    list.append(line('div',name,'group'));
+    for (const key of keys) {
+      const row=line('div','','session');
+      const current=button(row,'',()=>choose(key));
+      current.append(icon(pins.has(key)?'pin':'chat'),line('span',titles.get(key),'truncate'));
+      current.title=titles.get(key);
+      current.dataset.scene=key;
+      current.setAttribute('aria-current',String(key===scene));
+      iconButton(row,'dots','管理 '+titles.get(key),()=>manage(key));
+      list.append(row);
+    }
+  }
+}
+function manage(key) {
+  openDialog('会话操作','');
+  const box=byId('body');
+  box.append(line('p',titles.get(key)));
+  button(box,pins.has(key)?'取消置顶':'置顶',()=>{
+    if (pins.has(key)) pins.delete(key); else pins.add(key);
+    modal.close();renderSessions();byId('moreMenu').focus();
+  });
+  button(box,'重命名',()=>{
+    box.innerHTML='<label for="rename">会话标题</label><input id="rename" name="rename" autocomplete="off" maxlength="100" aria-describedby="nameError"><div id="nameError" role="alert" class="error"></div>';
+    const input=byId('rename');
+    input.value=titles.get(key);
+    const save=button(byId('decisions'),'保存',()=>{
+      if (!input.value.trim()) {
+        input.setAttribute('aria-invalid','true');
+        byId('nameError').textContent='请填写会话标题。';
+        input.focus();return;
+      }
+      titles.set(key,input.value.trim());
+      modal.close();renderSessions();byId('title').textContent=titles.get(scene);byId('moreMenu').focus();
+    },'primary');
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save.click()};
+    input.select();
+  });
+  const phase=sessions.get(key)?.phase;
+  if (phase && terminal.includes(phase)) {
+    button(box,'归档',()=>{
+      archived.add(key);pins.delete(key);modal.close();
+      if(key===scene)newChat();else {renderSessions();byId('moreMenu').focus()}
+    });
+  } else box.append(line('small','会话结束后可以归档。'));
+}
+function findSession(archive=false) {
+  openDialog(archive?'已归档会话':'切换会话','<label for="query">查找会话</label><input type="search" name="query" id="query" autocomplete="off" placeholder="输入标题关键词…"><div id="matches"></div>');
+  const input=byId('query');
+  function filter() {
+    const results=byId('matches');
+    results.replaceChildren();
+    for (const [key,name] of titles) {
+      if (archive!==archived.has(key)||!name.toLowerCase().includes(input.value.trim().toLowerCase()))continue;
+      const row=line('div','','line');
+      button(row,name,()=>{
+        if(archive){
+          const detail=line('div','');
+          for(const entry of sessions.get(key).log) detail.append(line('p',(entry.mine?'你　':'助手　')+entry.text,'bubble'));
+          byId('body').replaceChildren(detail);
+          byId('decisions').firstElementChild.focus();
+          return;
+        }
+        modal.close();choose(key);byId('title').focus();
+      });
+      if(archive)button(row,'取消归档',()=>{archived.delete(key);modal.close();choose(key)},'link');
+      results.append(row);
+    }
+    if(!results.childElementCount)results.append(line('p',input.value?'没有匹配的会话':'暂无归档会话','small'));
+  }
+  input.oninput=filter;
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)byId('matches').querySelector('button')?.click()};
+  filter();input.focus();
+}
+function palette() {
+  openDialog('可用操作','<small>选择示例填入输入框，按 Enter 发送。</small>');
+  for(const text of choices())button(byId('body'),text,()=>{
+    modal.close();
+    message.value=text;clearError();byId('send').hidden=false;message.focus();
+  });
+  if(!byId('limits').hidden)button(byId('body'),'设置本次额度',()=>{
+    modal.close();byId('limits').open=true;byId('seconds').focus();
+  });
+}
+function renderLog() {
+  const log=byId('log');
+  log.replaceChildren();
+  outline.replaceChildren(line('h2','问题目录'));
+  const turns=[];
+  for(const entry of state.log) {
+    if(entry.mine||!turns.length)turns.push([]);
+    turns.at(-1).push(entry);
+  }
+  if (selectedTurn>=turns.length) selectedTurn=-1;
+  const index=selectedTurn<0?turns.length-1:selectedTurn;
+  const reading=layout==='c'&&index<turns.length-1;
+  byId('decision').hidden=reading;
+  byId('latest').textContent=reading?'返回最新消息':'回到最新';
+  byId('latest').prepend(icon('down'));
+  const canType=choices().length>0;
+  byId('composer').hidden=reading||(!canType&&!running.includes(state.phase));
+  byId('entryFields').hidden=!canType;
+  byId('commands').hidden=!canType;
+  byId('hint').hidden=!canType;
+  byId('send').hidden=!canType||(running.includes(state.phase)&&!message.value.trim());
+  if(!turns.length){
+    const empty=line('div','');
+    empty.id='empty';
+    const mark=line('span','','mark');mark.append(icon('terminal'));
+    empty.append(mark,line('h2','今天想查什么？'),line('p','选择下方示例，或按 / 查看可用操作。','small'));
+    log.append(empty);outline.append(line('p','发送消息后生成目录。','small'));
+  }
+  turns.forEach((entries,i)=>{
+    const link=button(outline,'',()=>{
+      selectedTurn=i;renderLog();historyPane.scrollTop=0;
+      outline.querySelector('[aria-current=true]').focus();
+    });
+    link.append(line('small',String(i+1).padStart(2,'0')),line('span',entries[0].text));
+    link.setAttribute('aria-current',String(i===index));
+    if(layout==='c'&&i!==index)return;
+    for(const entry of entries){
+      const article=line('article','',entry.mine?'mine':'');
+      article.setAttribute('aria-label',entry.mine?'你':'助手');
+      if(!entry.mine){
+        const role=line('div','','role row');
+        role.append(icon('star'),line('span','运维助手'));
+        article.append(role);
+      }
+      const bubble=line('div',entry.text,'bubble'+(!entry.mine&&entry===state.log.at(-1)?' result':''));
+      article.append(bubble);
+      if(!entry.mine && (reading||entry===state.log.at(-1))){
+        iconButton(article,'copy','复制回答',async()=>{
+          try { await navigator.clipboard.writeText(entry.text) }
+          catch {const range=document.createRange();range.selectNodeContents(bubble);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);byId('notice').textContent='文字已选中，请按 Ctrl + C 复制。'}
+        });
+      }
+      log.append(article);
+    }
+  });
+  if(reading)button(log,'继续阅读下一轮',()=>{
+    selectedTurn=index+1;renderLog();historyPane.scrollTop=0;historyPane.focus();
+  },'link');
+}
+function showLatest(){
+  selectedTurn=-1;
+  renderLog();
+  historyPane.scrollTop=historyPane.scrollHeight;
+  historyPane.focus();
+}
+function renderDecision() {
+  const slot=byId('decision');
+  slot.replaceChildren();
+  const phase=state.phase;
+  const actions=line('div','','row');
+  let prompt='';
+  switch(phase) {
+    case 'clarify':prompt='166 和 168 都部署了该应用。要检查哪一台？';break;
+    case 'expand':prompt=state.source+' 连接数据库超时。是否允许一起检查 167 的数据库服务？';break;
+    case 'approval': {
+      const [host,name,,risk]=plans[state.plan];
+      prompt=host+' · '+name+'。'+risk;
+      button(actions,'审阅计划',reviewPlan,'primary');
+      break;
+    }
+    case 'paused':
+      prompt='本次用量已达上限。要调整额度后继续吗？';
+      button(actions,'调整额度',adjust,'primary');break;
+    case 'interrupted':
+      prompt='166 的根分区使用率为 72%。是否继续检查 167？';
+      button(actions,'继续',()=>{resume();paint(true)},'primary');break;
+    case 'unknown':
+      prompt='尚未确认消息是否送达。';
+      button(actions,'核对提交结果',()=>{state.phase='accepted';paint(true)},'primary');break;
+    case 'failed':prompt='当前服务异常，请稍后再试/联系管理员或开发者';break;
+  }
+  if(!prompt)return;
+  slot.append(line('p',prompt,'bubble'));
+  if(!['unknown','failed'].includes(phase))button(actions,'中止',stopReply,'danger compact');
+  if(actions.childElementCount)slot.append(actions);
+}
+function stopReply(){
+  clearTimeout(state.timer);
+  state.timer=null;
+  let result='已中止。';
+  if(state.phase==='executing')result=plans[state.plan][1]+'已派发，执行结果未知。';
+  if(state.phase==='report')result='已停止等待，已提交的巡检可能仍在运行。';
+  finish(result,'cancelled');
+  paint(true);
+  message.focus();
+}
+function renderComposer(){
+  const clarify=['expand','clarify'].includes(state.phase);
+  const working=running.includes(state.phase);
+  const examples=choices();
+  byId('limits').hidden=working||clarify;
+  byId('stop').hidden=!working;
+  byId('send').textContent=working?'补充':clarify?'回答':'发送';
+  byId('send').append(icon('up'));
+  byId('prompt').textContent=working?'补充消息':clarify?'回答问题':'发送消息';
+  message.placeholder=working?'补充要求…':clarify?'选择或输入回答…':'输入问题，或按 / 选择示例…';
+  const suggestions=byId('suggestions');
+  suggestions.replaceChildren();
+  suggestions.hidden=!clarify&&state.phase!=='idle';
+  if(!suggestions.hidden)for(const text of examples)button(suggestions,text,()=>{
+    message.value=text;clearError();message.focus();
+  });
+}
+function paint(scroll=false) {
+  const active=document.activeElement;
+  clearError();
+  byId('title').textContent=titles.get(scene);
+  byId('simulateUnknown').hidden=state.phase!=='executing';
+  renderComposer();
+  renderLog();
+  renderDecision();
+  schedule(state);
+  if(scroll)historyPane.scrollTop=historyPane.scrollHeight;
+  if(!modal.open && (!active.isConnected||active.closest('[hidden]'))){
+    const next=byId('decision').querySelector('button');
+    if(next&&!byId('decision').hidden)next.focus();
+    else if(!byId('composer').hidden)message.focus();
+    else historyPane.focus();
+  }
+}
+function changeLayout(key) {
+  layout=key;
+  work.className=key;
+  outline.hidden=key!=='c';
+  byId('recent').hidden=key!=='b';
+  for (const item of byId('layouts').children)item.setAttribute('aria-pressed',String(item.dataset.layout===key));
+  showLibrary(folders[key]);
+  selectedTurn=-1;
+  if(state)paint(true);
+}
+function choose(key,restart=false) {
+  if(state){
+    state.draft=message.value;
+    state.fields=[byId('seconds').value,byId('tokens').value];
+    state.limitOpen=byId('limits').open;
+    state.scroll=historyPane.scrollTop;
+    state.turn=selectedTurn;
+  }
+  scene=key;
+  if(restart)clearTimeout(state.timer);
+  if(restart||!sessions.has(key))initial(key);
+  state=sessions.get(key);
+  sessions.delete(key);
+  sessions.set(key,state);
+  selectedTurn=state.turn??-1;
+  message.value=state.draft;
+  byId('seconds').value=state.fields[0];
+  byId('tokens').value=state.fields[1];
+  byId('limits').open=state.limitOpen;
+
+  byId('notice').textContent='';
+  renderSessions();
+  paint(state.scroll===undefined);
+  if(state.scroll!==undefined)historyPane.scrollTop=state.scroll;
+  if (restart || document.activeElement===document.body) byId('title').focus({preventScroll:true});
+}
+for(const item of byId('layouts').children)item.onclick=()=>changeLayout(item.dataset.layout);
+byId('title').tabIndex=-1;
+byId('railToggle').onclick=event=>{
+  const expanded=byId('shell').classList.toggle('wide');
+  event.currentTarget.setAttribute('aria-expanded',String(expanded));
+};
+byId('libraryToggle').onclick=()=>showLibrary(byId('library').hidden);
+byId('chatHome').onclick=showLatest;
+byId('assets').onclick=()=>openDialog('示例主机','<p>192.168.94.166　应用服务器</p><p>192.168.94.167　数据库服务器</p><p>192.168.94.168　应用服务器</p><p>192.168.94.169　日志服务器</p>');
+byId('inspections').onclick=()=>openDialog('巡检记录 · 模拟','<p>应用服务器组　4 台已完成</p><p>166、167 的 /cdrom 使用率均为 100%。本次巡检未采集镜像卷标和进程引用。</p>');
+byId('guide').onclick=()=>openDialog('比较布局','<p>A　专注对话　左侧切换会话，右侧连续阅读。</p><p>B　会话横栏　顶部切换最近会话，正文居中。</p><p>C　分轮阅读　从左侧问题目录选择一轮问答。</p><p>三版共享消息和草稿。点击 ＋ 选择示例，回复自动生成。</p>');
+byId('help').onclick=()=>openDialog('键盘操作','<p>Ctrl + K　查找会话</p><p>/　空白输入框中打开可用操作</p><p>Enter　发送消息或补充</p><p>Shift + Enter　换行</p><p>Esc　关闭弹窗</p>');
+byId('new').onclick=newChat;
+byId('finder').onclick=byId('search').onclick=()=>findSession();
+byId('moreMenu').onclick=()=>manage(scene);
+byId('archive').onclick=()=>findSession(true);
+byId('commands').onclick=palette;
+byId('latest').onclick=showLatest;
+document.addEventListener('keydown',event=>{
+  if(modal.open||event.isComposing)return;
+  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
+    event.preventDefault();findSession();
+  }
+});
+const demo=byId('demo');
+document.addEventListener('click',event=>{
+  if(!demo.contains(event.target)||event.target.closest('button')) {
+    if(demo.contains(document.activeElement))demo.querySelector('summary').focus();
+    demo.open=false;
+  }
+});
+byId('simulateUnknown').onclick=()=>{
+  clearTimeout(state.timer);
+  state.timer=null;
+  const remaining=state.plan===0?'第二份计划未执行。':'第一份计划已完成核实。';
+  finish(plans[state.plan][1]+'已派发，结果未知。'+remaining,'uncertain');
+  paint(true);
+};
+demo.onkeydown=event=>{
+  if(event.key==='Escape'){demo.open=false;demo.querySelector('summary').focus()}
+};
+byId('restart').onclick=()=>choose(scene,true);
+byId('stop').onclick=stopReply;
+byId('composer').oninput=()=>{
+  clearError();
+  byId('notice').textContent='';
+  byId('send').hidden=running.includes(state.phase)&&!message.value.trim();
+};
+byId('composer').onsubmit=event=>{
+  event.preventDefault();
+  submit(message.value.trim());
+};
+message.onkeydown=event=>{
+  if(event.key==='/'&&!event.isComposing&&!message.value){event.preventDefault();palette();return}
+  if (event.key==='Enter'&&!event.shiftKey&&!event.isComposing) {
+    event.preventDefault();
+    byId('composer').requestSubmit();
+  }
+};
+changeLayout('a');
+choose('image');
+</script>
+</body>
+</html>

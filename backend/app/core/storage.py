@@ -8,7 +8,7 @@ from sqlalchemy import Engine, create_engine, event, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models import Base, Host, JumpHost, SSHKey, utc_now
-from ..ai_models import AIConnection
+from ..ai_models import AIConnection, AIMessageAttachment
 from .migrations.ai import migrate_ai
 from .migrations.ssh_connections import migrate_ssh_connections
 from .migrations.inspections import migrate_inspections
@@ -70,13 +70,14 @@ def initialize_storage(data_dir: Path) -> tuple[Engine, sessionmaker[Session], F
             encrypted.extend(connection.scalars(select(JumpHost.password_encrypted).where(JumpHost.password_encrypted.is_not(None))))
             encrypted.extend(connection.scalars(select(SSHKey.private_key_encrypted)))
             encrypted.extend(connection.scalars(select(AIConnection.api_key_encrypted).where(AIConnection.api_key_encrypted.is_not(None))))
+            attachment = connection.scalar(select(AIMessageAttachment.encrypted).limit(1))
             if "proxy_password_encrypted" in columns:
                 encrypted.extend(connection.scalars(text("SELECT proxy_password_encrypted FROM hosts WHERE proxy_password_encrypted IS NOT NULL")))
         key_path = data_dir / "secrets" / "fernet.key"
         key_path.parent.mkdir(parents=True, exist_ok=True)
         protect_key(key_path.parent)
         if not key_path.exists():
-            if encrypted:
+            if encrypted or attachment is not None:
                 raise RuntimeError("已有加密凭据，但密钥文件丢失；请恢复对应密钥。")
             # 在受保护的目录中完成写入，再原子创建最终路径，绝不覆盖已有密钥。
             with tempfile.NamedTemporaryFile(dir=key_path.parent, delete=False) as key_file:
@@ -91,6 +92,8 @@ def initialize_storage(data_dir: Path) -> tuple[Engine, sessionmaker[Session], F
         protect_key(key_path)
         try:
             cipher = Fernet(key_path.read_bytes())
+            if attachment is not None:
+                cipher.decrypt(attachment)
             for token in encrypted:
                 cipher.decrypt(token.encode())
         except (ValueError, InvalidToken) as exc:

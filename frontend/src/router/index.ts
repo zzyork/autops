@@ -4,7 +4,13 @@ export default createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', redirect: '/ai/chat' },
-    { path: '/ai/chat', name: 'ai-chat', meta: { title: 'AI 对话' }, component: () => import('@/views/ChatView.vue') },
+    {
+      path: '/ai/chat',
+      name: 'ai-chat',
+      meta: { title: 'AI 对话' },
+      component: () => import('@/views/ChatView.vue'),
+      props: { persistentTasks: true },
+    },
     { path: '/ai/connections', redirect: '/settings/models' },
     { path: '/settings', redirect: '/settings/models' },
     { path: '/settings/models', name: 'model-settings', meta: { title: '模型配置' }, component: () => import('@/views/ModelConnectionsView.vue') },

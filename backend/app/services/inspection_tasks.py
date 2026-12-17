@@ -254,14 +254,18 @@ class InspectionManager:
                 host.finished_at = utc_now()
                 save(session)
                 completed = repository.summarize_task(session, task_id)
-            if completed and self.on_completed is not None:
-                if not cancel.is_set():
-                    # 将同一取消信号交给报告执行器，回调不得在巡检全局锁内写数据库。
-                    self.on_completed(task_id, cancel)
         except Exception as exc:
             # 落库失败后不继续接受任务或展示陈旧状态；恢复数据库并重启后标记未完成项中断。
             self.persistence_failed.set()
             logger.error("Inspection host %s persistence failed: %s", run_id, type(exc).__name__)
+        else:
+            if completed and self.on_completed is not None and not cancel.is_set():
+                # 主机结果已提交，后续报告或任务唤醒失败由对应执行器处理。
+                try:
+                    self.on_completed(task_id, cancel)
+                except Exception as exc:
+                    logger.error("Inspection completion callback task=%s failed: %s", task_id, type(exc).__name__)
+                    raise
         finally:
             self._release_task(task_id, host_id)
 

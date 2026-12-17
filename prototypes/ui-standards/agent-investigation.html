@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>autops · 运维调查对话原型</title>
+<style>
+:root {
+  --ui-primary:#4f46e5; --ui-primary-soft:#eeecff; --ui-ai:#7c3aed; --ui-ai-soft:#f5f3ff;
+  --ui-border:#dcdeed; --ui-control-border:#8187a0; --ui-text:#20243e; --ui-text-secondary:#59617c;
+  --ui-canvas:#f8faff; --ui-sidebar-bg:#f7f7fe; --ui-surface:#fff; --ui-success:#287348;
+  --ui-warning:#8a5c10; --ui-danger:#b13737; --ui-info:#315f89; --ui-space-2:8px; --ui-space-4:16px;
+  --ui-control-height:32px; --ui-control-radius:4px; --ui-panel-radius:8px;
+  font-family:"Open Sans","Helvetica Neue",Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ui-text); background:var(--ui-canvas); font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box; min-width:0}
+body {margin:0; font-size:.875rem; line-height:1.375rem}
+button,select,input,textarea {font:inherit; color:inherit; background:white; border:1px solid var(--ui-control-border); border-radius:4px; padding:4px 10px; min-height:32px}
+button,select,summary {touch-action:manipulation; cursor:pointer}
+button:hover,summary:hover,select:hover {color:var(--ui-primary); background:#f4f3ff}
+button:active {background:#e1deff}
+:focus-visible {outline:2px solid var(--ui-primary); outline-offset:-3px}
+.primary:focus-visible {outline-color:white}
+[hidden] {display:none!important}
+.primary {color:white; background:var(--ui-primary); border-color:transparent}
+.primary:hover {color:white; background:#4338ca}
+.primary:active {background:#3730a3}
+.danger {color:var(--ui-danger); border-color:currentColor}
+.danger:hover {color:var(--ui-danger); background:#faecec}
+.link {color:var(--ui-primary); background:transparent; border:0}
+small,.muted {color:var(--ui-text-secondary); font-size:.75rem; line-height:1.25rem}
+.row,header,.tools,.line {display:flex; gap:var(--ui-space-2); align-items:center; flex-wrap:wrap}
+.line {justify-content:space-between}
+header {padding:8px 16px; background:white; border-bottom:1px solid var(--ui-border); gap:16px}
+.brand {display:flex; align-items:center; gap:8px; width:188px; font-size:1.25rem; font-weight:600; letter-spacing:-.03em}
+.mark {display:grid; place-items:center; width:30px; height:30px; background:var(--ui-primary); color:white; border-radius:8px; font:600 16px Consolas,monospace}
+#layouts {display:flex; gap:4px; background:var(--ui-canvas); border-radius:8px; padding:4px}
+#layouts button {border:0; background:transparent; color:var(--ui-text-secondary); display:flex; align-items:center; gap:8px}
+#layouts button:hover {background:#f4f3ff}
+#layouts [aria-pressed=true] {background:var(--ui-primary-soft); color:var(--ui-primary); font-weight:600}
+.shape {width:18px; height:14px; border:1px solid; border-radius:2px; display:block; position:relative}
+.shape:after {content:''; position:absolute; background:currentColor; inset:5px 3px 2px}
+[data-layout=b] .shape:after {inset:1px 1px 1px 10px}
+[data-layout=c] .shape:after {inset:1px 1px 7px}
+.tools {margin-left:auto}
+.shell {display:grid; grid-template-columns:220px 1fr; min-height:0}
+body {height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr)}
+nav {background:var(--ui-sidebar-bg); border-right:1px solid var(--ui-border); padding:16px 12px; overflow:auto}
+nav h2 {margin:16px 8px 8px; font-size:.75rem; color:var(--ui-text-secondary)}
+nav button {display:block; width:100%; text-align:left; padding:8px; margin-bottom:4px; border:0; background:transparent; border-left:3px solid transparent}
+nav button[aria-current=true] {color:var(--ui-primary); background:var(--ui-primary-soft); border-color:var(--ui-primary); font-weight:600}
+nav small {display:block; font-weight:400}
+main {display:grid; grid-template-rows:auto minmax(0,1fr); padding:16px; gap:16px; overflow:auto}
+h1,h2,h3,p {margin:0; text-wrap:pretty}
+h1 {font-size:1.25rem; line-height:1.75rem; font-weight:600}
+h2 {font-size:1rem; line-height:1.5rem; font-weight:600}
+.panel {border:1px solid var(--ui-border); background:white; border-radius:var(--ui-panel-radius)}
+#work {min-height:420px; display:grid; overflow:hidden; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto}
+#history {overflow:auto; padding:16px; scrollbar-gutter:stable; scroll-padding:16px}
+#task:focus-visible {outline-offset:-4px}
+#log,#thread,.composeInner {max-width:860px; margin:auto}
+.message {display:flex; gap:12px; align-items:flex-start; margin-bottom:24px; overflow-wrap:anywhere}
+.avatar {width:32px; height:32px; display:grid; place-items:center; border-radius:8px; background:var(--ui-ai-soft); color:var(--ui-ai); font-weight:600; flex:none}
+.message strong {display:block; color:var(--ui-ai); margin-bottom:4px; font-weight:600}
+.bubble {padding:12px 16px; border-radius:4px 8px 8px; background:var(--ui-ai-soft); white-space:pre-wrap}
+.mine {justify-content:flex-end}
+.mine > div {max-width:82%}
+.mine .bubble {background:var(--ui-primary-soft); border-radius:8px 4px 8px 8px}
+#task {overflow-wrap:anywhere; background:var(--ui-canvas); padding:16px; border:1px solid var(--ui-border); border-radius:8px; display:grid; align-content:start; gap:12px}
+#thread #task {margin:0 0 4px 44px}
+#task h2 {flex:1; min-width:140px}
+.status {color:var(--ui-info); background:#eaf1f7; padding:2px 8px; border-radius:4px; font-size:.75rem; line-height:1.25rem}
+.wait {color:var(--ui-warning); background:#fbf3df}
+.done {color:var(--ui-success); background:#eaf4ed}
+.incomplete {color:var(--ui-danger); background:#faecec}
+#meter {width:100%; height:6px; accent-color:var(--ui-primary); display:block}
+#overview {display:grid; gap:8px}
+#facts {margin:0; padding:0; list-style:none; display:grid; gap:8px}
+#facts li {position:relative; padding-left:24px; color:var(--ui-text-secondary)}
+#facts li:before {content:'✓'; position:absolute; left:0; color:var(--ui-success); font-weight:600}
+#facts li.pending:before {content:'○'; color:var(--ui-info)}
+#facts li.previous:before {content:'–'; color:var(--ui-text-secondary)}
+#actions:empty,#more:empty {display:none}
+#more {padding-top:12px; border-top:1px solid var(--ui-border)}
+#more p {margin-top:8px}
+#work.b {grid-template-columns:minmax(0,1fr) minmax(322px,32%)}
+.b #task {grid-area:1/2/3/3; overflow:auto; border:0; border-left:1px solid var(--ui-border); border-radius:0; gap:16px}
+.b #history {grid-area:1/1}
+.b #composer {grid-area:2/1}
+#work.c {grid-template-rows:auto minmax(0,1fr) auto}
+.c #task {grid-row:1; max-height:31vh; overflow:auto; grid-template-columns:minmax(230px,1fr) minmax(200px,1.3fr) minmax(200px,1fr); align-items:center; border:0; border-bottom:1px solid var(--ui-border); border-radius:0}
+.c #more {grid-column:1/-1}
+.c #facts {grid-template-columns:repeat(3,1fr)}
+.c #history {grid-row:2}
+.c #composer {grid-row:3}
+#work.a:has(#composer[hidden]) {grid-template-rows:minmax(0,1fr)}
+.b #task .line {align-items:flex-start}
+#task:has(#toggle[hidden]):has(#stop[hidden]) > .line:has(#actions:empty) {display:none}
+#composer {border-top:1px solid var(--ui-border); padding:12px 16px 16px; max-height:36vh; overflow:auto}
+#suggestions {margin:0 0 8px}
+#suggestions button {min-height:28px; padding:2px 10px; font-size:.75rem; color:var(--ui-primary); border-color:#8187a0}
+.entry {border:1px solid var(--ui-control-border); border-radius:8px; padding:8px 12px}
+.entry:focus-within {border-color:var(--ui-primary)}
+textarea {display:block; resize:vertical; width:100%; padding:4px; border:0; min-height:44px}
+.error {color:var(--ui-danger)}
+.error:not(:empty) {padding:4px 0}
+summary {color:var(--ui-primary); padding:4px}
+input {width:118px}
+button:disabled,.primary:disabled,textarea:disabled {cursor:default; background:#eeeff6; color:#59617c}
+#samples {display:flex; align-items:end; height:88px; gap:8px; padding-top:20px; border-bottom:1px solid var(--ui-border)}
+#samples div {flex:1; background:var(--ui-primary-soft); border-top:2px solid var(--ui-primary); position:relative; text-align:center}
+#samples span {position:absolute; left:0; right:0; bottom:100%; font-size:.75rem}
+#limits {margin-top:8px}
+#limits .row {padding:8px 0}
+pre {white-space:pre-wrap; overflow-wrap:anywhere; background:var(--ui-canvas); padding:16px; font: .8125rem/1.25rem Consolas,monospace}
+dialog {color:inherit; width:min(640px,90vw); max-height:85vh; border:0; border-radius:8px; padding:24px; overscroll-behavior:contain}
+dialog::backdrop {background:rgba(32,36,62,.38)}
+dialog p {margin:16px 0}
+.risk {color:#c2410c}
+.skip {position:fixed; top:-80px; background:white; padding:8px; z-index:5}
+.skip:focus {top:0}
+@media (max-height:700px) {#history {padding:16px} .message {margin-bottom:16px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到对话</a>
+<header>
+  <div class="brand"><span class="mark" aria-hidden="true">&gt;_</span>autops</div>
+  <div id="layouts" role="group" aria-label="对比原型布局">
+    <button data-layout="a" aria-pressed="true"><i class="shape" aria-hidden="true"></i>A 对话内嵌</button>
+    <button data-layout="b" aria-pressed="false"><i class="shape" aria-hidden="true"></i>B 右侧任务栏</button>
+    <button data-layout="c" aria-pressed="false"><i class="shape" aria-hidden="true"></i>C 顶部任务区</button>
+  </div>
+  <div class="tools"><small>离线原型 · 模拟数据</small><button id="restart">重演本场景</button><button class="primary" id="next">推进演示 →</button></div>
+</header>
+<div class="shell">
+  <nav aria-label="演示会话"><h2>调查场景</h2><div id="sessions"></div><h2>等待与恢复</h2><div id="recovery"></div></nav>
+  <main id="main" tabindex="-1">
+    <div class="line"><h1 id="title"></h1><button id="leave" class="link">模拟离开会话</button></div>
+    <div id="work" class="panel a">
+      <section id="history" aria-label="对话记录" tabindex="0"><div id="log"></div><div id="thread"></div></section>
+      <section id="task" aria-label="本次调查" tabindex="-1">
+        <div class="line"><h2 id="stage" role="status"></h2><span id="badge" class="status"></span></div>
+        <div id="overview"><div id="summary"></div><progress id="meter" hidden aria-label="本阶段已完成数量"></progress></div>
+        <div class="line"><div class="row" id="actions"></div><div class="row"><button class="link" id="toggle" aria-controls="more" aria-expanded="true">收起详情</button><button id="stop" class="danger">中止</button></div></div>
+        <div id="more"><div id="samples" hidden aria-hidden="true"></div><ul id="facts"></ul><p id="usage" class="muted"></p></div>
+      </section>
+      <form id="composer" novalidate>
+        <div class="composeInner">
+          <div class="row" id="suggestions"></div>
+          <div class="entry">
+            <label for="message" id="prompt" class="muted"></label>
+            <textarea id="message" name="message" rows="1" autocomplete="off" aria-describedby="error" placeholder="选择上方示例，或输入相同内容…"></textarea>
+            <div id="error" class="error" role="alert"></div>
+            <div class="line"><small id="hint">Enter 发送 · Shift + Enter 换行</small><button id="send" class="primary">发送</button></div>
+          </div>
+          <details id="limits"><summary>本次任务额度</summary><div class="row">
+            <label for="seconds">活跃时长（秒）</label><input type="number" name="seconds" id="seconds" min="1" autocomplete="off" aria-describedby="fieldError">
+            <label for="tokens">Token</label><input type="number" name="tokens" id="tokens" min="1" autocomplete="off" aria-describedby="fieldError">
+            <small>留空表示不限制</small>
+          </div><div id="fieldError" class="error" role="alert"></div></details>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialogTitle"><h2 id="dialogTitle"></h2><div id="body"></div><div class="row" id="decisions"></div></dialog>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const work = byId('work');
+const task = byId('task');
+const historyPane = byId('history');
+const message = byId('message');
+const modal = byId('dialog');
+const scenes = {
+  image:['镜像与进程占用','两台主机 · 连续追问','请检查镜像是否在使用，我想取消挂载。'],
+  identity:['识别安装镜像','从巡检线索到实时调查','这个镜像是什么？'],
+  chat:['日常问答','知识解释与实时查询',''],
+  scope:['应用访问超时','澄清与扩大范围','查一下应用访问超时的原因。'],
+  plan:['日志归档准备','逐份审阅两份计划','在 166 创建日志归档目录，给 167 的 Nginx 设置开机自启。执行后分别核实。'],
+  cpu:['CPU 持续高负载','短期观察 · 4 次采样','看看 166 的 CPU 是不是持续偏高。'],
+  wait:['巡检结果分析','等待外部任务','巡检完成后帮我分析两台服务器的异常。'],
+  quota:['额度暂停','调整后继续','检查 166 和 167 的磁盘容量。'],
+  interrupt:['调查中断','核对进度后继续','对比两台服务器的磁盘使用率。'],
+  unknown:['提交结果待核对','核实是否已接受','检查 166 的磁盘使用情况。'],
+  failed:['调查未完成','部分结果与失败','检查两台服务器的磁盘使用情况。']
+};
+const plans = [
+  ['192.168.94.166','创建日志归档目录','mkdir /var/log/archive','将在目标主机新建目录。'],
+  ['192.168.94.167','设置 Nginx 开机自启','systemctl enable nginx.service','下次系统启动时将自动启动 Nginx。']
+];
+const samples = [92,95,91,94];
+const sessions = new Map();
+let scene = 'image';
+let state;
+let layout = 'a';
+function add(text, mine = false) {
+  state.log.push({text,mine});
+}
+function button(parent, label, action, style = '') {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.textContent = label;
+  item.className = style;
+  item.onclick = action;
+  parent.append(item);
+  return item;
+}
+function initial(key) {
+  const phases = {image:'checking',identity:'mounts',chat:'idle',scope:'clarify',plan:'approval',cpu:'sampling',wait:'external',quota:'paused',interrupt:'interrupted',unknown:'unknown',failed:'failed'};
+  state = {
+    phase:phases[key], investigation:key, log:[], facts:[], hosts:['166','167'], checked:[],
+    plan:0, count:1, draft:'', fields:['',''], limitOpen:false, expanded:key==='cpu',
+    tokens:0, seconds:0, tokenLimit:null, timeLimit:null
+  };
+  if (key === 'image' || key === 'identity') {
+    add('帮我巡检应用服务器。',true);
+    add('巡检已完成。166 和 167 的 /cdrom 使用率均为 100%。');
+    add('166 和 167 的 CDROM 有挂载吗？为什么占用 100%？',true);
+    add('两台主机的 /dev/sr0 均挂载在 /cdrom。ISO9660 只读镜像通常显示 100%，系统盘空间需要单独判断。');
+  }
+  if (key === 'image') {
+    add('这个镜像是什么？',true);
+    add('两台主机的卷标均为 VM_TOOLS，目录里的产品说明也指向虚拟机工具安装盘。');
+    state.checked.push('166');
+  }
+  if (key === 'quota' || key === 'interrupt') state.resume='disk';
+  if (key === 'quota') {
+    state.tokens = 4050;
+    state.tokenLimit = 4000;
+  }
+  if (['quota','interrupt','failed'].includes(key)) state.facts.push('166 · 根分区使用率 72%');
+  if (key === 'wait') state.facts.push('两台主机的巡检计划已批准，已提交巡检。');
+  if (scenes[key][2]) add(scenes[key][2],true);
+  sessions.set(key,state);
+}
+function finish(text,phase='done') {
+  state.phase = phase;
+  add(text);
+}
+function usage(host) {
+  if (host === '167') return '167 · backup-agent（PID 2416）正在读取 /cdrom/tools/manifest.txt。';
+  if (host === '168') return '168 · 未挂载 /cdrom。';
+  return '166 · 当前检查范围内未发现进程占用。';
+}
+function finishImage() {
+  const results = state.hosts.map(usage).join('\n');
+  state.lastImage = results;
+  state.checked167=state.hosts.includes('167');
+  if (state.checkOnly) return finish(results);
+  state.endReason='占用调查已结束，取消挂载未执行。';
+  finish(results + '\n当前系统尚未支持取消挂载。','partial');
+}
+function nextHost() {
+  return state.hosts.find(host=>!state.checked.includes(host));
+}
+function advance() {
+  switch (state.phase) {
+    case 'mounts':
+      state.facts.push('166、167 · 已实时核实 /dev/sr0 挂载在 /cdrom。');
+      state.phase='labels';
+      break;
+    case 'labels':
+      state.facts.push('166、167 · 卷标均为 VM_TOOLS，继续核对各自的产品说明。');
+      state.phase='product';
+      break;
+    case 'product':
+      state.facts.push('两台主机各自的产品说明均标明虚拟机增强工具。');
+      finish('166 和 167 挂载的都是虚拟机工具安装盘。两台主机分别核实的卷标和产品说明一致。');
+      break;
+    case 'checking':
+      state.checked.push(nextHost());
+      if (!nextHost()) finishImage();
+      break;
+    case 'sampling':
+      state.count++;
+      if (state.count === samples.length) finish('30 秒内 4 次采样均超过 90%，短期内持续偏高。主要消耗来自 Java 进程。更长时间的趋势需要历史数据。');
+      break;
+    case 'investigate':
+      state.facts.push(state.source+' · 应用日志显示连接 167 的数据库时超时。');
+      state.phase = 'expand';
+      break;
+    case 'database':
+      state.facts.push('167 · 连接使用量在异常时段达到上限。');
+      finish(state.source+' 连接数据库超时。167 在相同时段出现连接数达上限的记录，支持连接资源不足的判断。');
+      break;
+    case 'executing':
+      state.facts.push(plans[state.plan][1]+' · 已执行');
+      state.phase = 'verify';
+      break;
+    case 'verify':
+      state.facts.push(state.plan===0?'166 · 已核实归档目录存在':'167 · 已核实 Nginx 开机自启已启用');
+      if (state.plan===0) {
+        add('166 的归档目录已创建并核实。请单独审阅 167 的开机自启计划。');
+        state.plan++;
+        state.phase='approval';
+      } else finish('已核实 166 的归档目录和 167 的开机自启设置。');
+      break;
+    case 'external':
+      state.facts.push('巡检完成，已取得两台主机的报告。');
+      state.phase='analysis';
+      break;
+    case 'analysis': finish('166 的根分区使用率为 72%，167 为 91%。167 的应用日志目录占用 64 GB，是本次容量告警的主要来源。'); break;
+    case 'simple':
+      state.facts.push('166 · 已取得服务状态');
+      finish('166 的 Nginx 正在运行，已连续运行 12 天。');
+      break;
+    case 'disk':
+      state.facts.push('167 · 根分区使用率 91%');
+      finish('166 的根分区使用率为 72%，167 为 91%，相差 19 个百分点。');
+      break;
+    case 'accepted': finish('166 的根分区使用率为 72%。'); break;
+    case 'draining': state.phase='paused'; break;
+    case 'stopping': finish(state.stopResult,'cancelled'); break;
+  }
+}
+function step() {
+  if (running.includes(state.phase)) {
+    state.seconds+=state.phase==='sampling' ? 10 : 3;
+    state.tokens+=350;
+    if ((state.timeLimit && state.seconds>=state.timeLimit) || (state.tokenLimit && state.tokens>=state.tokenLimit)) {
+      state.resume=state.phase;
+      state.phase='draining';
+      return;
+    }
+  }
+  advance();
+}
+function describe() {
+  const hosts=state.hosts.join('、');
+  switch(state.phase) {
+    case 'idle': return ['今天想查什么？','选择示例问题开始体验。','待提问'];
+    case 'mounts': return ['正在核实两台主机的挂载关系…','巡检记录只有设备和容量，尚未识别镜像。','调查中'];
+    case 'labels': return ['正在读取镜像卷标…','166、167 · /dev/sr0 均挂载在 /cdrom。','调查中'];
+    case 'product': return ['正在比对产品说明…','166、167 · 卷标均为 VM_TOOLS。','调查中'];
+    case 'uncertain': return ['计划执行结果未知',state.endReason,'未完成'];
+    case 'checking': return ['正在核查镜像占用…',hosts+' · /cdrom · 已核对 '+state.hosts.filter(h=>state.checked.includes(h)).length+'/'+state.hosts.length+' 台','调查中'];
+    case 'clarify': return ['要检查哪台应用主机？','166 和 168 都部署了该应用。','等待补充'];
+    case 'investigate': return ['正在核查应用日志…',state.source+' · 访问超时','调查中'];
+    case 'expand': return ['是否加入 167？',state.source+' 连接数据库时超时。进一步定位需要检查 167 的数据库服务。','等待决定'];
+    case 'database': return ['正在核实数据库状态…','已纳入 167，与 '+state.source+' 的日志对比。','调查中'];
+    case 'approval': return ['计划 '+(state.plan+1)+' / 2 · '+plans[state.plan][1],plans[state.plan][0]+' · '+plans[state.plan][3],'等待批准'];
+    case 'executing': return ['正在执行已批准计划…',plans[state.plan][0]+' · '+plans[state.plan][1],'执行中'];
+    case 'verify': return ['正在核实执行结果…',plans[state.plan][0]+' · '+plans[state.plan][1],'核实中'];
+    case 'sampling': return ['正在观察 166 的 CPU…','每 10 秒一次 · 已采集 '+state.count+'/4 次 · 观察区间 '+((state.count-1)*10)+' 秒','采样中'];
+    case 'external': return ['等待巡检完成…','已提交 166、167 的巡检，结束后分析异常。','等待结果'];
+    case 'analysis': return ['正在对比两台主机的巡检报告…','已取得 2/2 台主机的记录。','分析中'];
+    case 'draining': return ['正在收尾…','已达到本次任务额度，等待在途工作结束。','停止新工作'];
+    case 'paused': return ['已达到本次任务额度',usageSummary()+'。调整额度后继续剩余调查。','已暂停'];
+    case 'interrupted': return ['调查中断','已核对 166，继续后只检查 167。','已中断'];
+    case 'unknown': return ['提交结果待核对','核对是否已接受本次调查，再查看进度。','待核对'];
+    case 'accepted': return ['正在检查 166 的根分区…','已核实原任务被接受。','调查中'];
+    case 'failed': return ['调查未完成','166 的根分区使用率为 72%。167 的结果未知。当前服务异常，请稍后再试/联系管理员或开发者','部分完成'];
+    case 'simple': return ['正在核查服务状态…','166 · Nginx','调查中'];
+    case 'disk': return ['正在检查 167 的根分区…','已核对 1/2 台 · 保留 166 的结果','调查中'];
+    case 'stopping': return ['正在中止…','正在核对已派发工作的结果。','收尾中'];
+    case 'cancelled': return ['调查已中止','','已中止'];
+    case 'partial': return ['本次处理已结束',state.endReason,'部分达成'];
+    case 'done': return ['本次处理已结束','','已完成'];
+  }
+}
+function usageSummary() {
+  const time=state.timeLimit ? ' / '+state.timeLimit : '';
+  const tokens=state.tokenLimit ? ' / '+state.tokenLimit : '';
+  return '累计 '+state.seconds+time+' 秒 · '+state.tokens+tokens+' Token';
+}
+function facts() {
+  const rows=state.facts.map(text=>[text,'']);
+  if (state.investigation==='image') {
+    rows.push(['上次识别 · 166、167 均为 VM_TOOLS 安装盘','previous']);
+    for (const host of state.checked) rows.push([usage(host),state.hosts.includes(host)?'':'previous']);
+    if (state.phase==='checking') rows.push([nextHost()+' · 待核对进程引用','pending']);
+  }
+  if (state.investigation==='cpu') samples.slice(0,state.count).forEach((value,index)=>rows.push([index*10+' 秒 · CPU '+value+'%','']));
+  return rows;
+}
+function openDialog(title,content) {
+  byId('dialogTitle').textContent=title;
+  byId('body').innerHTML=content;
+  byId('decisions').replaceChildren();
+  button(byId('decisions'),'关闭',()=>modal.close());
+  modal.showModal();
+}
+function decide(label,callback,style='primary') {
+  button(byId('decisions'),label,()=>{
+    callback();
+    modal.close();
+    paint(true);
+  },style);
+}
+function reviewPlan() {
+  const [host,name,command,risk]=plans[state.plan];
+  openDialog(name,'<p>目标主机　'+host+'</p><pre>'+command+'</pre><p>'+risk+'</p><p class="risk">失败、部分完成或结果未知时停止后续执行，不自动重试。中止或断连不代表回滚，远端命令可能已执行。</p>');
+  decide('拒绝',()=>{
+    state.endReason = state.plan===0?'第一份计划已拒绝，两项修改均未执行。':'已创建并核实归档目录。第二份计划已拒绝，开机自启未变更。';
+    finish(state.endReason,'partial');
+  },'danger');
+  decide('确认并执行',()=>{
+    state.facts.push(name+' · 已单独批准');
+    state.phase='executing';
+  });
+}
+function adjust() {
+  openDialog('调整本次额度','<p>'+usageSummary()+'</p><p>填写高于累计用量的新上限。累计消耗继续保留。</p><div class="row" id="fields"></div><p class="error" id="limitError" role="alert"></p>');
+  const blocked=[];
+  for (const [limit,used,label] of [['timeLimit','seconds','活跃秒数'],['tokenLimit','tokens','Token']]) {
+    if (!state[limit] || state[used]<state[limit]) continue;
+    const field=document.createElement('label');
+    field.textContent=label+' ';
+    const input=document.createElement('input');
+    input.type='number';
+    input.id=limit;
+    input.name=limit;
+    field.htmlFor=limit;
+    input.autocomplete='off';
+    input.min=state[used]+1;
+    input.required=true;
+    input.setAttribute('aria-describedby','limitError');
+    field.append(input);
+    byId('fields').append(field);
+    blocked.push(input);
+  }
+  button(byId('decisions'),'调整并继续',()=>{
+    for (const input of blocked) {
+      input.setAttribute('aria-invalid',String(!input.validity.valid));
+      if (!input.validity.valid) {
+        byId('limitError').textContent='请输入至少 '+input.min+' 的整数。';
+        input.focus();
+        return;
+      }
+    }
+    for (const input of blocked) state[input.name]=input.valueAsNumber;
+    resume();
+    modal.close();
+    paint(true);
+  },'primary');
+  decide('关闭已达额的限制并继续',()=>{
+    for (const input of blocked) state[input.name]=null;
+    resume();
+  },'link');
+}
+function resume() {
+  state.phase=state.resume;
+}
+const running=['mounts','labels','product','checking','sampling','investigate','database','simple','analysis','disk','accepted'];
+const terminal=['done','partial','failed','cancelled','uncertain'];
+function choices() {
+  if (state.phase==='checking') {
+    const options=['优先检查进程引用'];
+    if (!state.hosts.includes('168')) options.push('加上 168');
+    if (state.hosts.length>1) {
+      for (const host of state.hosts) options.push('只查 '+host);
+    }
+    if (!state.hosts.includes('168')) options.push('改查 168');
+    return options;
+  }
+  if (state.phase==='clarify') return ['检查 166','检查 168'];
+  if (state.phase==='expand') return ['加入 167','只查原主机'];
+  if (state.phase==='sampling') return ['重点看 Java 进程'];
+  if (running.includes(state.phase)) return ['只读调查'];
+  if (state.phase==='idle'||terminal.includes(state.phase)) {
+    if (scene==='image'||scene==='identity') {
+      const options=['重新检查占用','为什么显示 100%？'];
+      if (state.lastImage) options.unshift('查看上次占用依据');
+      else options.unshift(scenes.image[2]);
+      if (state.checked167) options.unshift('167 是哪个进程在使用？');
+      return options;
+    }
+    return ['为什么显示 100%？','166 的 Nginx 在运行吗？'];
+  }
+  return [];
+}
+function invalid(input,text) {
+  input.setAttribute('aria-invalid','true');
+  if (input!==message) byId('limits').open=true;
+  byId(input.getAttribute('aria-describedby')).textContent=text;
+  input.focus();
+}
+function clearError() {
+  byId('error').textContent='';
+  byId('fieldError').textContent='';
+  for (const input of [message,byId('seconds'),byId('tokens')]) input.removeAttribute('aria-invalid');
+}
+function submit(text) {
+  clearError();
+  if (!choices().includes(text)) return invalid(message,'离线演示支持上方示例，请选择一条发送。');
+  if (terminal.includes(state.phase)||state.phase==='idle') {
+    for (const input of [byId('seconds'),byId('tokens')]) {
+      if (!input.validity.valid) return invalid(input,'请输入大于 0 的整数，或留空。');
+    }
+    state.timeLimit=Number(byId('seconds').value)||null;
+    state.tokenLimit=Number(byId('tokens').value)||null;
+    state.seconds=0;
+    state.tokens=0;
+    state.investigation='chat';
+    state.facts=[];
+    byId('limits').open=false;
+    byId('seconds').value='';
+    byId('tokens').value='';
+  }
+  add(text,true);
+  message.value='';
+  switch(text) {
+    case '检查 166': case '检查 168':
+      state.source=text.slice(-3);
+      state.phase='investigate';
+      break;
+    case '加入 167': state.phase='database'; break;
+    case '只查原主机':
+      state.endReason='已确认应用连接数据库超时。调查范围限定在 '+state.source+'，数据库侧原因未确认。';
+      finish(state.endReason,'partial');
+      break;
+    case '加上 168': state.hosts.push('168'); break;
+    case '只查 166': case '只查 167': case '只查 168': case '改查 168':
+      state.hosts=[text.slice(-3)];
+      state.facts.push('范围已调整 · 仅继续调查 '+state.hosts[0]);
+      if (!nextHost()) finishImage();
+      break;
+    case scenes.image[2]:
+    case '重新检查占用':
+      state.checkOnly=text==='重新检查占用';
+      state.investigation='image';
+      state.checked=[];
+      state.phase='checking';
+      break;
+    case '167 是哪个进程在使用？': finish('上次检查时，167 上的 backup-agent（PID 2416）正在读取 /cdrom/tools/manifest.txt。'); break;
+    case '查看上次占用依据': finish('上次检查记录（历史）\n'+state.lastImage); break;
+    case '为什么显示 100%？': finish('ISO9660 光盘镜像通常将全部容量计为已用。系统盘剩余空间需要单独查看。'); break;
+    case '166 的 Nginx 在运行吗？': state.phase='simple'; break;
+    default: state.facts.push('已采纳补充 · '+text);
+  }
+  paint(true);
+}
+function renderLog() {
+  const log=byId('log');
+  log.replaceChildren();
+  for (const entry of state.log) {
+    const article=document.createElement('article');
+    article.className=entry.mine?'message mine':'message';
+    article.setAttribute('aria-label',entry.mine?'你':'助手');
+    if (!entry.mine) article.innerHTML='<span class="avatar" aria-hidden="true">AI</span>';
+    const body=document.createElement('div');
+    if (!entry.mine) body.innerHTML='<strong>运维助手</strong>';
+    const bubble=document.createElement('div');
+    bubble.className='bubble';
+    bubble.textContent=entry.text;
+    body.append(bubble);
+    article.append(body);
+    log.append(article);
+  }
+}
+function renderActions() {
+  const actions=byId('actions');
+  actions.replaceChildren();
+  switch(state.phase) {
+    case 'approval': button(actions,'审阅计划',reviewPlan,'primary'); break;
+    case 'executing':
+      button(actions,'模拟结果未知',()=>{
+        const remaining=state.plan===0?'第二份计划未执行。':'第一份计划已完成核实。';
+        state.endReason=plans[state.plan][1]+'已派发，结果未知。'+remaining;
+        finish(state.endReason,'uncertain');
+        paint(true);
+      });
+      break;
+    case 'paused': button(actions,'调整额度',adjust,'primary'); break;
+    case 'interrupted': button(actions,'继续调查',()=>{resume();paint(true);},'primary'); break;
+    case 'unknown': button(actions,'核对提交结果',()=>{state.phase='accepted';paint(true);},'primary'); break;
+  }
+}
+function renderComposer() {
+  const examples=choices();
+  const newTask=terminal.includes(state.phase)||state.phase==='idle';
+  const clarify=['expand','clarify'].includes(state.phase);
+  byId('composer').hidden=!examples.length;
+  byId('limits').hidden=!newTask;
+  byId('prompt').textContent=newTask?'发送消息':'补充当前调查';
+  if (clarify) byId('prompt').textContent='回答上方问题';
+  byId('send').textContent=newTask?'发送':'提交补充';
+  const suggestions=byId('suggestions');
+  suggestions.replaceChildren();
+  for (const text of examples) button(suggestions,text,()=>{
+    message.value=text;
+    clearError();
+    message.focus();
+  });
+}
+function showDetails() {
+  const visible=state.expanded && !byId('toggle').hidden;
+  byId('more').hidden=!visible;
+  byId('toggle').setAttribute('aria-expanded',String(visible));
+  byId('toggle').textContent=visible?'收起详情':'调查详情';
+}
+function renderSamples() {
+  const chart=byId('samples');
+  chart.hidden=state.investigation!=='cpu';
+  chart.replaceChildren();
+  if (chart.hidden) return;
+  for (const value of samples.slice(0,state.count)) {
+    const bar=document.createElement('div');
+    const label=document.createElement('span');
+    bar.style.height=value+'%';
+    label.textContent=value+'%';
+    bar.append(label);
+    chart.append(bar);
+  }
+}
+function paint(scroll=false) {
+  const active=document.activeElement;
+  clearError();
+  const [title,summary,status]=describe();
+  const phase=state.phase;
+  const ended=terminal.includes(phase);
+  byId('title').textContent=scenes[scene][0];
+  byId('stage').textContent=title;
+  byId('badge').textContent=status;
+  byId('badge').className='status';
+  if (phase==='done') byId('badge').classList.add('done');
+  else if (['failed','partial','uncertain'].includes(phase)) byId('badge').classList.add('incomplete');
+  else if (!running.includes(phase)) byId('badge').classList.add('wait');
+  byId('summary').textContent=summary;
+  byId('overview').hidden=!summary || state.log.at(-1)?.text===summary;
+  const meter=byId('meter');
+  meter.hidden=phase!=='checking' && phase!=='sampling';
+  if (phase==='checking') {
+    meter.max=state.hosts.length;
+    meter.value=state.hosts.filter(host=>state.checked.includes(host)).length;
+  } else if (phase==='sampling') {
+    meter.max=samples.length;
+    meter.value=state.count;
+  }
+  byId('stop').hidden=ended||['idle','unknown','stopping'].includes(phase);
+  byId('next').disabled=!(running.includes(phase)||['executing','verify','external','draining','stopping'].includes(phase));
+  byId('next').textContent=phase==='sampling'?'下一次采样 →':'推进演示 →';
+  for (const item of document.querySelectorAll('nav button')) item.setAttribute('aria-current',String(item.dataset.scene===scene));
+  const list=byId('facts');
+  list.replaceChildren();
+  for (const [text,kind] of facts()) {
+    const row=document.createElement('li');
+    row.className=kind;
+    row.textContent=text;
+    list.append(row);
+  }
+  byId('usage').textContent=state.tokens && phase!=='paused'?usageSummary():'';
+  byId('toggle').hidden=!list.childElementCount&&!byId('usage').textContent;
+  renderSamples();
+  showDetails();
+  renderLog();
+  renderComposer();
+  renderActions();
+  if (!active.isConnected||active.disabled||active.closest('[hidden]')) {
+    const target=byId('actions').firstElementChild;
+    if (target) target.focus();
+    else if (!byId('composer').hidden && scroll) message.focus();
+    else if (!byId('next').disabled) byId('next').focus();
+    else task.focus();
+  }
+  if (scroll) historyPane.scrollTop=historyPane.scrollHeight;
+  if (task.contains(document.activeElement)) document.activeElement.scrollIntoView({block:'nearest'});
+}
+function changeLayout(key) {
+  layout=key;
+  const atBottom=historyPane.scrollHeight-historyPane.clientHeight-historyPane.scrollTop<24;
+  work.className='panel '+key;
+  if (key==='a') byId('thread').append(task);
+  else work.prepend(task);
+  for (const item of byId('layouts').children) item.setAttribute('aria-pressed',String(item.dataset.layout===key));
+  if (atBottom) historyPane.scrollTop=historyPane.scrollHeight;
+  task.scrollTop=0;
+}
+function choose(key,restart=false) {
+  if (state) {
+    state.draft=message.value;
+    state.fields=[byId('seconds').value,byId('tokens').value];
+    state.limitOpen=byId('limits').open;
+  }
+  scene=key;
+  if (restart||!sessions.has(key)) initial(key);
+  state=sessions.get(key);
+  message.value=state.draft;
+  byId('seconds').value=state.fields[0];
+  byId('tokens').value=state.fields[1];
+  byId('limits').open=state.limitOpen;
+  clearError();
+  task.scrollTop=0;
+  paint(true);
+}
+for (const item of byId('layouts').children) item.onclick=()=>changeLayout(item.dataset.layout);
+for (const [key,[title,subtitle]] of Object.entries(scenes)) {
+  const group=['quota','interrupt','unknown','failed'].includes(key)?'recovery':'sessions';
+  const item=button(byId(group),title,()=>choose(key));
+  item.dataset.scene=key;
+  const note=document.createElement('small');
+  note.textContent=subtitle;
+  item.append(note);
+}
+byId('toggle').onclick=()=>{
+  state.expanded=!state.expanded;
+  showDetails();
+  if (layout==='a' && state.expanded && task.offsetHeight<=historyPane.clientHeight) task.scrollIntoView({block:'nearest'});
+};
+byId('restart').onclick=()=>choose(scene,true);
+byId('next').onclick=()=>{
+  const follow=historyPane.scrollHeight-historyPane.clientHeight-historyPane.scrollTop<24;
+  step();
+  paint(follow);
+};
+byId('stop').onclick=()=>{
+  state.stopResult='已中止，剩余工作未执行。';
+  if (['executing','external'].includes(state.phase)) state.stopResult='已请求停止，已派发的操作结果未知。';
+  if (state.phase==='verify') state.stopResult='已批准的计划已执行，结果尚未核实。';
+  state.phase='stopping';
+  paint(true);
+};
+byId('leave').onclick=()=>{
+  openDialog('已离开当前会话','<p>返回时读取已有进度。可以在这里模拟一次后台状态变化。</p><p id="snapshot" role="status"></p>');
+  byId('decisions').firstElementChild.textContent='返回会话';
+  const snapshot=byId('snapshot');
+  snapshot.textContent=describe()[0];
+  if (!byId('next').disabled) {
+    const behind=button(byId('decisions'),'模拟后台推进',()=>{
+      step();
+      snapshot.textContent=describe()[0];
+      paint(true);
+      behind.disabled=byId('next').disabled;
+      if (behind.disabled) byId('decisions').firstElementChild.focus();
+    },'primary');
+  }
+};
+byId('composer').oninput=clearError;
+byId('composer').onsubmit=event=>{
+  event.preventDefault();
+  submit(message.value.trim());
+};
+message.onkeydown=event=>{
+  if (event.key==='Enter'&&!event.shiftKey&&!event.isComposing) {
+    event.preventDefault();
+    byId('composer').requestSubmit();
+  }
+};
+changeLayout('a');
+choose('image');
+</script>
+</body>
+</html>

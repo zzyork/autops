@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import logging
+import queue
+import sqlite3
 import threading
 from time import monotonic_ns
 from uuid import UUID, uuid4
@@ -17,27 +19,32 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..ai_models import (AGENT_TASK_TERMINAL, AGENT_WORK_IN_FLIGHT,
-                         AIAgentTask, AIAgentWork, AIMessage, AIProposal)
+                         AIAgentTask, AIAgentWork, AIMessage, AIMessageAttachment, AIProposal, AIToolHistory)
 from ..inspection_models import InspectionAIReport, InspectionTask
 from ..models import utc_now
 from ..repositories import ai as conversations
 from ..repositories import ai_tasks as repository
 from ..schemas.ai import (AgentControlResult, AgentTaskEvent, AgentTaskInput, AgentTaskSnapshot,
                           AgentTaskUsage, AgentInputRequest, AgentResumeRequest, AgentFinishTask,
-                          AgentAskUser, AgentCheckpoint, AgentEventData)
+                          AgentAskUser, AgentCheckpoint, AgentEventData, AgentSupplement)
 from ..schemas.pagination import PageResponse
 from .ai_chat import ASSET_TOOLS, AgentRunContext, ChatManager, MAX_CHAT_OPERATIONS
 from .ai_chat import readonly_summary, undispatched
 from .ai_feature_models import load_feature_models
 from .ai_command_policy import validate_command
-from .ai_provider import TokenUsage
+from .ai_investigation import next_plan, command_evidence, requires_approval
+from .ai_provider import ProviderError, TokenUsage
 from .ai_task_resources import ActiveClock, ResourcePaused, blocking_reasons, known_tokens, merge_usage
 
 logger = logging.getLogger(__name__)
 MAX_AGENT_WORKERS = 8
 
 
-def _control_digest(data: AgentInputRequest | AgentResumeRequest) -> str:
+class ScopeChanged(Exception):
+    """The next batch must incorporate accepted user input before dispatch."""
+
+
+def _control_digest(data: AgentSupplement | AgentResumeRequest) -> str:
     return sha256(json.dumps(data.model_dump(mode="json", exclude={"request_id"}),
                              ensure_ascii=False, sort_keys=True,
                               separators=(",", ":")).encode("utf-8")).hexdigest()
@@ -68,6 +75,13 @@ def _input_digest(arguments: dict) -> str:
                              separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def can_supplement(record: AIAgentTask) -> bool:
+    return (record.status in ("running", "queued") and not record.proposal_id
+            and not record.checkpoint.get("finish_only") and bool(record.checkpoint.get("investigation"))
+            and all(goal["kind"] not in ("inspection", "operation")
+                    for goal in record.checkpoint["investigation"]["goals"]))
+
+
 def snapshot(session: Session, record: AIAgentTask, *, control_action: str | None = None,
              control_request_id: str | None = None, worker_active: bool = False) -> AgentTaskSnapshot:
     count = repository.in_flight_count(session, record.id)
@@ -87,7 +101,22 @@ def snapshot(session: Session, record: AIAgentTask, *, control_action: str | Non
         proposal = session.get(AIProposal, record.proposal_id)
         if proposal is not None and proposal.session_id == record.session_id and proposal.status == "pending":
             actions.append("decision")
+    if can_supplement(record):
+        actions.append("supplement")
+    checkpoint = AgentCheckpoint.model_validate(record.checkpoint)
+    scope = checkpoint.investigation or {}
+    hosts = {h["id"]: h["name"] for h in scope.get("hosts", [])}
+    subjects = [goal["subject"] for goal in scope.get("goals", [])]
+    checked = {i for item in checkpoint.evidence if set(item["subjects"]).intersection(subjects) for i in item["checked"]}
+    plans = [item["id"] for item in checkpoint.plans]
+    if record.proposal_id and record.proposal_id not in plans:
+        plans.append(record.proposal_id)
     return AgentTaskSnapshot(
+        subjects=subjects, targets=list(hosts.values()),
+        checked=[name for key, name in hosts.items() if key in checked], proposal_ids=plans,
+        mode=record.mode, goal=record.goal, trigger_message_id=record.trigger_message_id,
+        supplements=[item for item in record.inputs if "request_id" in item],
+        sample_count=len(checkpoint.observations), observation_ms=sum(s["elapsed_ms"] for s in checkpoint.observations),
         agent_task_id=record.id, session_id=record.session_id, request_id=record.request_id,
         status=record.status, outcome=record.outcome, version=record.version,
         last_event_seq=record.last_event_seq, resource_limits=record.resource_limits,
@@ -115,6 +144,7 @@ class AgentTaskManager:
         self.active: dict[str, tuple[str, str, threading.Event]] = {}
         self.cancellations: dict[str, threading.Event] = {}
         self.contexts: dict[str, AgentRunContext] = {}
+        self.subscribers: dict[str, set[queue.Queue]] = {}
         self.clocks: dict[tuple[str, str, str], ActiveClock] = {}
         self.heartbeat_stop = threading.Event()
         self.interrupt_unfinished()
@@ -132,20 +162,31 @@ class AgentTaskManager:
             raise HTTPException(503, "当前服务异常，请稍后再试/联系管理员或开发者")
 
     @contextmanager
-    def _session(self, *, write: bool = False):
+    def _session(self, *, write: bool = False, public_read: bool = False):
         self.ensure_available()
+        started = monotonic_ns()
+        phase = "begin"
         try:
             with self.sessions() as session:
                 session.execute(text("BEGIN IMMEDIATE" if write else "BEGIN"))
+                phase = "write" if write else "read"
                 yield session
                 self.ensure_available()
                 if write:
+                    phase = "commit"
                     session.commit()
                     # Samples are proposals until COMMIT succeeds; a failed write cannot advance time.
                     self.clocks.update(session.info.get("agent_clocks", {}))
         except SQLAlchemyError as exc:
-            self.persistence_failed.set()
-            logger.error("AI agent persistence failed: %s", type(exc).__name__)
+            cause = getattr(exc, "orig", None)
+            code = getattr(cause, "sqlite_errorcode", 0)
+            busy = code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+            # 仅外部查询没有待提交的派发、资源或唤醒状态。
+            if write or not public_read or not busy:
+                self.persistence_failed.set()
+            logger.error("Agent storage phase=%s public_read=%s elapsed_ms=%d error=%s sqlite=%s",
+                         phase, public_read, (monotonic_ns() - started) // 1_000_000,
+                         type(exc).__name__, getattr(cause, "sqlite_errorname", None))
             raise
 
     def interrupt_unfinished(self) -> None:
@@ -303,6 +344,11 @@ class AgentTaskManager:
                         raise HTTPException(409, "模型连接已修改，请新建会话")
                     conversations.ensure_messages_idle(session, session_id)
                     message = conversations.add_user(session, conversation, data.content, commit=False)
+                    for attachment in data.attachments:
+                        raw = attachment.decode()
+                        message.attachments.append(AIMessageAttachment(
+                            name=attachment.name, size=len(raw), media_type=attachment.media_type,
+                            encrypted=self.chat.cipher.encrypt(raw)))
                     session.flush()
                 record = repository.stage_task(session, conversation, data, message, history_updated_at, max_tokens)
                 task_id, result = record.id, snapshot(session, record)
@@ -313,14 +359,14 @@ class AgentTaskManager:
              control_request_id: str | None = None) -> AgentTaskSnapshot:
         if (control_action is None) != (control_request_id is None):
             raise HTTPException(422, "参数格式不正确，请检查该字段")
-        with self.guard, self._session() as session:
+        with self.guard, self._session(public_read=True) as session:
             return snapshot(session, repository.task(session, task_id),
                             control_action=control_action, control_request_id=control_request_id,
                             worker_active=task_id in self.active)
 
     def list_tasks(self, session_id: str, page: int, page_size: int,
               request_id: str | None = None) -> PageResponse[AgentTaskSnapshot]:
-        with self.guard, self._session() as session:
+        with self.guard, self._session(public_read=True) as session:
             conversations.require_session(session, session_id)
             records, total = repository.session_tasks(session, session_id, page, page_size, request_id)
             return PageResponse[AgentTaskSnapshot](items=[snapshot(
@@ -351,8 +397,32 @@ class AgentTaskManager:
                 self.queued.discard(task_id)
                 self.ready = deque(item for item in self.ready if item != task_id)
 
+    @contextmanager
+    def subscribe(self, task_id: str):
+        channel = queue.Queue(maxsize=256)
+        with self.guard:
+            self.subscribers.setdefault(task_id, set()).add(channel)
+        try:
+            yield channel
+        finally:
+            with self.guard:
+                listeners = self.subscribers[task_id]
+                listeners.remove(channel)
+                if not listeners:
+                    del self.subscribers[task_id]
+
+    def publish(self, task_id: str, kind: str, fragment: str) -> None:
+        with self.guard:
+            for channel in self.subscribers.get(task_id, ()):
+                if channel.full():
+                    continue
+                if channel.qsize() == channel.maxsize - 1:
+                    channel.put_nowait(None)
+                else:
+                    channel.put_nowait((kind, fragment))
+
     def event_batch(self, task_id: str, after_seq: int) -> tuple[list[AgentTaskEvent], bool]:
-        with self._session() as session:
+        with self._session(public_read=True) as session:
             record = repository.task(session, task_id)
             if after_seq > record.last_event_seq:
                 raise HTTPException(409, "事件位置已超出当前任务范围")
@@ -424,12 +494,17 @@ class AgentTaskManager:
                 with self.guard:
                     self.contexts[task_id] = context
             action = self.chat.run_agent_batch(context, cancel, self)
+        except ScopeChanged:
+            action = "continue"
         except ResourcePaused:
             action = "paused"
         except SQLAlchemyError as exc:
             if not self.persistence_failed.is_set():
                 self.persistence_failed.set()
                 logger.error("AI agent task %s persistence failed: %s", task_id, type(exc).__name__)
+        except ProviderError as exc:
+            # ProviderError 仅携带本地定义的错误描述，不记录底层异常或请求内容。
+            logger.error("Agent task=%s run=%s provider failure=%s", task_id, run_id, exc)
         except Exception as exc:
             logger.error("AI agent task %s failed: %s", task_id, type(exc).__name__)
         finally:
@@ -464,6 +539,9 @@ class AgentTaskManager:
                                 unsettled = session.scalar(select(AIAgentWork.id).where(
                                     AIAgentWork.agent_task_id == task_id,
                                     AIAgentWork.status.in_(("prepared", *AGENT_WORK_IN_FLIGHT))).limit(1))
+                                if (action in ("completed", "waiting_input", "waiting_approval")
+                                        and len(record.inputs) != self.contexts[task_id].input_count):
+                                    action = "continue"
                                 if action == "paused" or (action == "continue" and record.blocking_reasons
                                                           and unsettled is None):
                                     self._settle_work(session, record)
@@ -473,7 +551,7 @@ class AgentTaskManager:
                                 elif action == "continue" and unsettled is None:
                                     record.owner_generation = None
                                     repository.change_state(session, record, "queued", reason="settled")
-                                    keep_context = True
+                                    keep_context = len(record.inputs) == self.contexts[task_id].input_count
                                 else:
                                     self._fail_record(session, record)
                             elif record.status in ("waiting_input", "waiting_approval", "waiting_tasks", "paused"):
@@ -522,6 +600,8 @@ class AgentTaskManager:
                 with self._session(write=True) as session:
                     self._ensure_accepting()
                     record = repository.task(session, context.task_id)
+                    if len(record.inputs) != context.input_count:
+                        raise ScopeChanged()
                     if (record.status != "running" or record.run_id != context.run_id
                             or record.owner_generation != context.generation):
                         raise HTTPException(409, "任务执行段已失效")
@@ -610,12 +690,54 @@ class AgentTaskManager:
                 record, work = self._owned_work(session, context, work_id, settling=True)
             if work.kind != "tool" or work.action != call["name"]:
                 raise HTTPException(409, "工具工作项状态已变更")
+            if (call["name"] in ASSET_TOOLS and len(record.inputs) != context.input_count
+                    and result.get("status") == "interrupted"):
+                result["superseded"] = True
             repository.stage_tool_result(
                 session, record, work, context.generation,
                 {"id": call["id"], "name": call["name"], "arguments": call["arguments"],
                  "round_index": context.round_index, "call_index": call_index},
                 result, proposal=proposal)
             work.result_refs = {**work.result_refs, "call_id": call["id"]}
+            if "sample" in result and "record_id" in result:
+                context.observations = [*context.observations, {**result["sample"], "record_id": result.get("record_id")}]
+                record.checkpoint = {**record.checkpoint, "observations": context.observations}
+            if call["name"] == "set_investigation" and len(record.inputs) == context.input_count:
+                if "scope" in result:
+                    context.scope = result["scope"]
+                    record.version += 1
+                    repository.append_event(session, record, "coverage", AgentEventData(version=record.version), work.id)
+                    record.checkpoint = {**record.checkpoint, "investigation": context.scope,
+                                         "constraints": context.scope["constraints"]}
+                if "scope" in result or result.get("unrelated"):
+                    status = "unrelated" if result.get("unrelated") else "applied"
+                    record.inputs = [{**item, "status": status} if item.get("status") == "accepted" else item
+                                     for item in record.inputs]
+                    context.pending_input = False
+            if proposal:
+                index = next_plan(context)
+                goals = context.scope["goals"]
+                context.plans = [*context.plans, {"goal": index, "id": proposal["id"]}]
+                record.checkpoint = {**record.checkpoint, "plans": context.plans}
+                if record.status == "running" and requires_approval(goals, index):
+                    record.checkpoint = {**record.checkpoint, "waiting_kind": "approval", "post_proposal": None}
+                    repository.change_state(session, record, "waiting_approval", reason="settled")
+            if call["name"] in ASSET_TOOLS and "record_id" in result:
+                original = next((f for f in context.evidence if f["record_id"] == result["record_id"]), None)
+                execution = session.get(AIToolHistory, result["record_id"])
+                hosts = execution.result.get("execution", {}).get("hosts", [])
+                checked = [host["id"] for host in hosts if host["status"] not in ("queued", "skipped")]
+                results = {str(h["id"]): command_evidence(call["arguments"]["commands"], h["steps"])
+                           for h in hosts if h["status"] == "succeeded"}
+                fact = {"call_id": call["id"], "host_ids": call["arguments"]["host_ids"], "checked": checked,
+                        "subjects": [g["subject"] for g in context.scope["goals"]],
+                        "after_plan": record.proposal_id if context.post_proposal else None,
+                        "results": results, "status": result["status"],
+                        "time": work.started_at.isoformat(), "version": result["version"], "record_id": result["record_id"]}
+                if original:
+                    fact = {**original, "call_id": call["id"]}
+                context.evidence = [*context.evidence, fact]
+                record.checkpoint = {**record.checkpoint, "evidence": context.evidence}
             if all(type(result.get(key)) is int for key in ("offset", "end_offset", "remaining")):
                 source = result.get("scope")
                 status = result.get("status")
@@ -649,8 +771,18 @@ class AgentTaskManager:
                         intervals.append([start, stop])
                 complete = intervals[0][0] == 0 and intervals[0][1] >= result["end_offset"] + result["remaining"]
                 entry.update(intervals=intervals, complete=complete, status=status)
+                if result.get("superseded"):
+                    entry["superseded"] = True
                 record.checkpoint = {**record.checkpoint, "coverage": coverage}
+                context.coverage = coverage
+                repository.append_event(session, record, "coverage", AgentEventData(), work.id)
             self._sample_resources(session, record, end=work_id)
+
+    def can_dispatch(self, context: AgentRunContext) -> bool:
+        with self.guard, self._session() as session:
+            record = repository.task(session, context.task_id)
+            return (record.status == "running" and record.run_id == context.run_id
+                    and record.owner_generation == context.generation and len(record.inputs) == context.input_count)
 
     def link_readonly(self, session: Session, context: AgentRunContext, work_id: str, record_id: int) -> None:
         record, work = self._owned_work(session, context, work_id)
@@ -666,11 +798,17 @@ class AgentTaskManager:
                 # 两个入口都会按命令性质进入同一查看执行链，模型工具名和显示名称不是执行身份。
                 identity = _readonly_identity(args)
                 if identity is not None:
-                    original = next((entry for entry in history if entry.name == "readonly_execution"
+                    # 核实阶段只复用本次批准后的观察。前序同命令仍保留为对照依据。
+                    before_plan = set()
+                    if context.plans and context.post_proposal:
+                        before_plan = {fact["record_id"] for fact in context.evidence
+                                       if fact["after_plan"] != context.plans[-1]["id"]}
+                    original = next((entry for entry in history if entry.name == "readonly_execution" and entry.id not in before_plan
                                      and _readonly_identity(entry.arguments) == identity), None)
                     if original is not None:
                         return readonly_summary(original.result, original.id, session_id=context.session_id)
             previous = next((entry.result for entry in history if entry.name == name and entry.arguments == args
+                             and "record_id" not in entry.result
                              and not undispatched(entry.name, entry.result)), None)
             if previous is not None:
                 return previous
@@ -710,7 +848,7 @@ class AgentTaskManager:
                     or record.owner_generation != context.generation):
                 raise HTTPException(409, "任务执行段已失效")
             AgentCheckpoint.model_validate(record.checkpoint)
-            if context.finish_only:
+            if context.finish_only and len(record.inputs) == context.input_count:
                 record.checkpoint = {**record.checkpoint, "finish_only": True}
 
     def save_summary(self, context: AgentRunContext, summary: str) -> None:
@@ -719,9 +857,20 @@ class AgentTaskManager:
             if (record.status != "running" or record.run_id != context.run_id
                     or record.owner_generation != context.generation):
                 raise HTTPException(409, "任务执行段已失效")
-            record.checkpoint = {**record.checkpoint, "work_summary": summary}
+            if len(record.inputs) == context.input_count:
+                record.checkpoint = {**record.checkpoint, "work_summary": summary}
+
+    @staticmethod
+    def _superseded(session, record, work, context) -> bool:
+        if len(record.inputs) == context.input_count:
+            return False
+        work.status, work.finished_at = "not_executed", utc_now()
+        repository.append_event(session, record, "work_state", AgentEventData(work_status=work.status), work.id)
+        return True
 
     def finish_agent_task(self, context, work_id: str, data: AgentFinishTask, answer: str) -> None:
+        if data.outcome in ("partial", "undetermined", "not_achieved") and not data.unresolved:
+            raise HTTPException(422, "未完成目标必须说明缺口")
         if data.outcome == "achieved" and data.unresolved:
             raise HTTPException(422, "目标仍有未完成范围，不能标记为已达成")
         if not answer.strip():
@@ -729,6 +878,8 @@ class AgentTaskManager:
         with self.guard, self._session(write=True) as session:
             self._ensure_accepting()
             record, work = self._owned_work(session, context, work_id)
+            if self._superseded(session, record, work, context):
+                return
             if work.kind != "analysis" or work.action != "finish_task":
                 raise HTTPException(409, "结束工作项状态已变更")
             self._sample_resources(session, record)
@@ -746,9 +897,12 @@ class AgentTaskManager:
         with self.guard, self._session(write=True) as session:
             self._ensure_accepting()
             record, work = self._owned_work(session, context, work_id)
-            history = [entry for entry in conversations.history(session, record.session_id, agent_task_id=record.id)
-                       if entry.name != "readonly_execution"]
-            evidence = [entry for entry in history if not undispatched(entry.name, entry.result)]
+            if self._superseded(session, record, work, context):
+                return
+            history = self._answer_history(session, record)
+            evidence = [entry for entry in history if not undispatched(entry.name, entry.result)
+                        and entry.name != "set_investigation" and not (entry.result.get("error")
+                        and (entry.name == "query_assets" or "version" in entry.result))]
             if data.evidence_refs:
                 known_refs = {entry.call_id for entry in evidence}
                 if not set(data.evidence_refs) <= known_refs:
@@ -773,6 +927,8 @@ class AgentTaskManager:
             if proposal is not None and self._proposal_running(session, proposal):
                 raise HTTPException(409, "计划执行尚未收束")
             if data.outcome == "achieved":
+                if context.finish_only:
+                    raise HTTPException(422, "存在失败或被拒绝的范围")
                 # 历史按写入顺序返回。只有拒绝之后的查看成功或计划才能逐台消除缺口。
                 rejected: dict[str, set[int]] = {}
                 for entry in history:
@@ -805,13 +961,13 @@ class AgentTaskManager:
                 incomplete = any(not item.get("complete", False)
                                  or item.get("status") in ("queued", "running", "failed", "unknown", "interrupted",
                                                            "partial", "cancelled", "skipped", "not_generated", "unavailable")
-                                 for item in record.checkpoint["coverage"])
+                                 for item in record.checkpoint["coverage"] if not item.get("superseded"))
                 failed_result = any(entry.result.get("error") or any(
                     state.get("status") in ("failed", "unknown", "interrupted", "partial", "cancelled", "skipped")
                     or state.get("failed_hosts", 0) > 0
                     for state in (entry.result, entry.result.get("task"), entry.result.get("execution"),
                                   entry.result.get("analysis") if entry.arguments.get("source") == "ai" else None)
-                    if isinstance(state, dict)) for entry in evidence)
+                    if isinstance(state, dict)) for entry in evidence if not entry.result.get("superseded"))
                 proposal_failed = proposal is not None and (proposal.status == "cancelled" or (
                     proposal.execution is not None and proposal.execution["status"] != "succeeded"))
                 inspection = session.get(InspectionTask, proposal.task_id) if proposal is not None and proposal.task_id else None
@@ -819,47 +975,62 @@ class AgentTaskManager:
                         or record.checkpoint["unresolved_work_ids"]
                         or (inspection is not None and (inspection.status != "completed" or inspection.failed_hosts))):
                     raise HTTPException(422, "仍有失败、未知或未完成范围，不能标记为已达成")
-            conversation = conversations.require_session(session, record.session_id, writable=True)
-            connection = conversations.connection(session, record.connection_id)
-            if (connection is None or connection.config_version != record.connection_version
-                    or conversation.connection_id != record.connection_id
-                    or conversation.connection_version != record.connection_version):
-                raise HTTPException(409, "会话模型配置已变更")
-            calls = [{"call_id": entry.call_id, "round_index": entry.round_index,
-                      "call_index": entry.call_index, "assistant_text": "", "name": entry.name,
-                      "arguments": entry.arguments, "result": entry.result} for entry in history]
-            if record.mode == "regenerate":
-                conversation, user, current = self.chat.regeneration_source(
-                    session, record.session_id, record.trigger_message_id, record.history_updated_at)
-                if current.config_version != record.connection_version:
-                    raise HTTPException(409, "会话模型配置已变更")
-                conversations.replace_turn(session, conversation, user, record.goal, answer, calls, [])
-                assistant = session.scalar(select(AIMessage).where(
-                    AIMessage.session_id == record.session_id, AIMessage.role == "assistant"
-                ).order_by(AIMessage.id.desc()).limit(1))
-            else:
-                trigger = session.get(AIMessage, record.trigger_message_id) if record.trigger_message_id is not None else None
-                if trigger is None or trigger.session_id != record.session_id or trigger.role != "user":
-                    raise HTTPException(409, "任务起点消息不存在")
-                assistant = conversations.complete(session, record.trigger_message_id, conversation,
-                                                   answer, calls, [], commit=False)
-            session.flush()
+            self._save_answer(session, record, history, answer)
             work.status, work.finished_at = "completed", utc_now()
             record.outcome = data.outcome
-            record.answer_message_id = assistant.id
-            record.owner_generation = None
-            record.active_interval_open = False
+            record.checkpoint = {**record.checkpoint, "gaps": data.unresolved}
             work.result_refs = {"outcome": data.outcome, "evidence_refs": data.evidence_refs,
                                 "unresolved": data.unresolved}
             repository.append_event(session, record, "work_state", AgentEventData(work_status="completed"), work.id)
-            repository.append_event(session, record, "answer_committed", AgentEventData(outcome=data.outcome))
-            repository.change_state(session, record, "completed", reason="settled")
+            self._complete_answer(session, record)
+
+    @staticmethod
+    def _answer_history(session: Session, record: AIAgentTask) -> list[AIToolHistory]:
+        return [entry for entry in conversations.history(session, record.session_id, agent_task_id=record.id)
+                if entry.name != "readonly_execution"]
+
+    def _save_answer(self, session: Session, record: AIAgentTask, history: list[AIToolHistory], answer: str) -> None:
+        conversation = conversations.require_session(session, record.session_id, writable=True)
+        connection = conversations.connection(session, record.connection_id)
+        if (connection is None or connection.config_version != record.connection_version
+                or conversation.connection_id != record.connection_id
+                or conversation.connection_version != record.connection_version):
+            raise HTTPException(409, "会话模型配置已变更")
+        calls = [{"call_id": entry.call_id, "round_index": entry.round_index,
+                  "call_index": entry.call_index, "assistant_text": "", "name": entry.name,
+                  "arguments": entry.arguments, "result": entry.result} for entry in history]
+        if record.mode == "regenerate":
+            conversation, user, current = self.chat.regeneration_source(
+                session, record.session_id, record.trigger_message_id, record.history_updated_at)
+            if current.config_version != record.connection_version:
+                raise HTTPException(409, "会话模型配置已变更")
+            conversations.replace_turn(session, conversation, user, record.goal, answer, calls, [])
+            assistant = session.scalar(select(AIMessage).where(
+                AIMessage.session_id == record.session_id, AIMessage.role == "assistant"
+            ).order_by(AIMessage.id.desc()).limit(1))
+        else:
+            trigger = session.get(AIMessage, record.trigger_message_id) if record.trigger_message_id is not None else None
+            if trigger is None or trigger.session_id != record.session_id or trigger.role != "user":
+                raise HTTPException(409, "任务起点消息不存在")
+            assistant = conversations.complete(session, record.trigger_message_id, conversation,
+                                               answer, calls, [], commit=False)
+        session.flush()
+        record.answer_message_id = assistant.id
+
+    @staticmethod
+    def _complete_answer(session: Session, record: AIAgentTask) -> None:
+        record.owner_generation = None
+        record.active_interval_open = False
+        repository.append_event(session, record, "answer_committed", AgentEventData(outcome=record.outcome))
+        repository.change_state(session, record, "completed", reason="settled")
 
     def wait_for_input(self, context, work_id: str, data: AgentAskUser) -> None:
         input_id = str(uuid4())
         with self.guard, self._session(write=True) as session:
             self._ensure_accepting()
             record, work = self._owned_work(session, context, work_id)
+            if self._superseded(session, record, work, context):
+                return
             if work.kind != "analysis" or work.action != "ask_user":
                 raise HTTPException(409, "澄清工作项状态已变更")
             work.status, work.finished_at = "completed", utc_now()
@@ -899,7 +1070,7 @@ class AgentTaskManager:
                 message.status = "failed"
         repository.change_state(session, record, "failed", reason="settled")
 
-    def submit_input(self, task_id: str, data: AgentInputRequest) -> AgentTaskSnapshot:
+    def submit_input(self, task_id: str, data: AgentSupplement) -> AgentTaskSnapshot:
         digest = _control_digest(data)
         with self.chat.guard, self.guard, self._session(write=True) as session:
             record = repository.task(session, task_id)
@@ -909,7 +1080,18 @@ class AgentTaskManager:
                 return snapshot(session, record, control_action="inputs", control_request_id=str(data.request_id),
                                 worker_active=task_id in self.active)
             self._ensure_accepting()
-            if record.version != data.expected_version or record.status != "waiting_input" or record.input_id != str(data.input_id):
+            if record.version != data.expected_version:
+                raise HTTPException(409, "任务版本已变更")
+            if not isinstance(data, AgentInputRequest):
+                if not can_supplement(record):
+                    raise HTTPException(409, "当前阶段无法补充")
+                work = repository.append_control(session, record, "inputs", str(data.request_id), digest, record.run_id)
+                record.inputs = [*record.inputs, {"request_id": str(data.request_id), "content": data.content,
+                                                  "status": "accepted", "order": len(record.inputs) + 1}]
+                repository.change_state(session, record, record.status, reason="accepted")
+                repository.persist_control_result(session, record, work, record.status)
+                return snapshot(session, record, control_action="inputs", control_request_id=str(data.request_id))
+            if record.status != "waiting_input" or record.input_id != str(data.input_id):
                 raise HTTPException(409, "任务澄清状态已变更")
             self._ensure_capacity(session, record.session_id)
             if repository.in_flight_count(session, record.id):
@@ -972,6 +1154,7 @@ class AgentTaskManager:
                     raise HTTPException(409, "任务澄清记录不完整")
                 status = "waiting_input"
             elif (checkpoint.waiting_kind in ("approval", "tasks")
+                  or checkpoint.post_proposal == "inspection"
                   or (record.proposal_id is not None and checkpoint.post_proposal is None and not checkpoint.finish_only)):
                 proposal = session.get(AIProposal, record.proposal_id) if record.proposal_id else None
                 if proposal is None or proposal.session_id != record.session_id:
@@ -981,7 +1164,7 @@ class AgentTaskManager:
                 elif proposal.status == "cancelled":
                     checkpoint.waiting_kind = None
                     checkpoint.finish_only, checkpoint.post_proposal = True, None
-                elif self._proposal_running(session, proposal):
+                elif proposal.kind == "inspection" or self._proposal_running(session, proposal):
                     checkpoint.waiting_kind, status = "tasks", "waiting_tasks"
                     checkpoint.post_proposal = proposal.kind
                 else:
@@ -1090,6 +1273,22 @@ class AgentTaskManager:
         for proposal_id in proposal_ids:
             self._wake_proposal(proposal_id, generation_id)
 
+    def _finish_inspection(self, session: Session, record: AIAgentTask, complete: bool) -> None:
+        history = self._answer_history(session, record)
+        answer = "巡检已完成，AI 报告已生成。" if complete else "AI 报告已生成，部分主机未完成全部检查。"
+        try:
+            self._save_answer(session, record, history, answer)
+        except HTTPException as exc:
+            if exc.status_code not in (404, 409):
+                raise
+            logger.warning("Inspection answer conflict task=%s status=%s", record.id, exc.status_code)
+            self._fail_record(session, record)
+            return
+        record.outcome = "achieved" if complete else "partial"
+        record.checkpoint = {**record.checkpoint, "waiting_kind": None, "post_proposal": None,
+                             "gaps": [] if complete else ["部分主机未完成全部检查。"]}
+        self._complete_answer(session, record)
+
     def _wake_proposal(self, proposal_id: str, generation_id: str | None = None) -> None:
         if self.closed.is_set():
             return
@@ -1102,11 +1301,11 @@ class AgentTaskManager:
                     or proposal.status != "confirmed" or record.blocking_reasons):
                 return
             if proposal.kind == "inspection":
-                status = session.scalar(select(InspectionTask.status).where(
-                    InspectionTask.id == proposal.task_id))
-                if status is None:
+                inspection = session.execute(select(InspectionTask.status, InspectionTask.failed_hosts).where(
+                    InspectionTask.id == proposal.task_id)).one_or_none()
+                if inspection is None:
                     raise HTTPException(409, "巡检任务记录不存在")
-                if status in ("queued", "running"):
+                if inspection.status in ("queued", "running"):
                     return
                 report = session.execute(select(InspectionAIReport.generation_id, InspectionAIReport.status).where(
                     InspectionAIReport.task_id == proposal.task_id)).one_or_none()
@@ -1122,6 +1321,17 @@ class AgentTaskManager:
                 # 读取接口只提供当前报告代次；替换代次仍活动时同步等待身份，不能按旧完成通知提前读取。
                 if report is not None and report.status in ("queued", "running"):
                     record.checkpoint = {**record.checkpoint, "report_generation_id": report.generation_id}
+                    return
+                # 已生成的报告直接交付，只有独立的后续目标需要继续调度。
+                scope = record.checkpoint.get("investigation")
+                planned = {plan["goal"]: plan["id"] for plan in record.checkpoint.get("plans", [])}
+                follow_up = scope and any(
+                    goal["condition"] != "unmet" and (
+                        index not in planned or goal["verify"] and planned[index] == proposal_id)
+                    for index, goal in enumerate(scope["goals"]))
+                if report is not None and report.status == "completed" and not follow_up:
+                    complete = inspection.status == "completed" and not inspection.failed_hosts
+                    self._finish_inspection(session, record, complete)
                     return
             elif generation_id is not None or self._proposal_running(session, proposal):
                 return

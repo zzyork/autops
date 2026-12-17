@@ -8,6 +8,7 @@ export default {
   resolve: { alias: {
     '@': fileURLToPath(new URL('../../frontend/src', import.meta.url)),
     vue: fileURLToPath(new URL('../../frontend/node_modules/vue/dist/vue.esm-bundler.js', import.meta.url)),
+    'vue-router': fileURLToPath(new URL('../../frontend/node_modules/vue-router/dist/vue-router.mjs', import.meta.url)),
     'element-plus': fileURLToPath(new URL('../../frontend/node_modules/element-plus', import.meta.url)),
   } },
   server: { host: '127.0.0.1', port: 5184, strictPort: true },

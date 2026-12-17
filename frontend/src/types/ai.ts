@@ -47,10 +47,12 @@ export type SessionUpdate =
 
 export interface ChatMessage {
   id: string
+  attachments?: { name: string; size: number; media_type: string }[]
   role: 'user' | 'assistant'
   content: string
   created_at: string
   status: 'completed' | 'failed' | 'interrupted'
+  task_result?: 'accepted' | 'cancelled' | 'failed' | 'has_results' | 'interrupted' | null
   inspection_download_task_id?: string | null
 }
 export interface MessageBranchInput {
@@ -97,9 +99,44 @@ export interface ChatSession extends SessionSummary {
   messages: ChatMessage[]
   proposals: InspectionProposal[]
   proposal_message_ids: Record<string, string>
+  retained_inspections?: Record<string, string[]>
 }
 
 export interface SessionActivity {
   running: boolean
   stopping: boolean
+}
+
+export interface AgentLimits {
+  max_active_seconds: number | null
+  max_total_tokens: number | null
+}
+
+export interface AgentTask {
+  agent_task_id: string
+  session_id: string
+  request_id: string
+  goal: string
+  mode: 'send' | 'regenerate'
+  trigger_message_id: number | null
+  answer_message_id: string | null
+  status: 'queued' | 'running' | 'waiting_tasks' | 'waiting_input' | 'waiting_approval' | 'paused'
+    | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  version: number
+  last_event_seq: number
+  subjects: string[]
+  targets: string[]
+  checked: string[]
+  proposal_ids: string[]
+  proposal_id: string | null
+  allowed_actions: ('inputs' | 'supplement' | 'resume' | 'decision' | 'stop')[]
+  input_id: string | null
+  input_question: string | null
+  supplements: { request_id: string; content: string; status: 'accepted' | 'applied' | 'unrelated' }[]
+  control_result: { request_id: string; action: 'inputs' | 'resume' } | null
+  resource_limits: AgentLimits
+  blocking_reasons: ('active_time_limit' | 'token_limit' | 'token_usage_unknown' | 'active_time_unknown')[]
+  usage: { known_total_tokens: number; token_usage_complete: boolean; known_active_milliseconds: number; active_time_complete: boolean }
+  sample_count: number
+  observation_ms: number
 }

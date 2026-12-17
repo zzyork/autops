@@ -49,6 +49,7 @@ class Reply:
     calls: list[dict]
     continuation: dict | None = None
     usage: TokenUsage = field(default_factory=TokenUsage)
+    finish_reason: str | None = None
 
 
 def _token_count(value: object, *, nullable: bool = False) -> int | None:
@@ -156,6 +157,20 @@ def _anthropic_usage(raw: object, previous: TokenUsage, *, delta: bool) -> Token
         raise
 
 
+def context_length(body: dict) -> int:
+    # 图片二进制传输量由附件入口独立校验，文本容量仍包含文件正文和所有协议字段。
+    length = len(json.dumps(body, ensure_ascii=False))
+    for message in body["messages"]:
+        if message["role"] != "user" or not isinstance(message["content"], list):
+            continue
+        for block in message["content"]:
+            if block["type"] == "image":
+                length -= len(block["source"]["data"])
+            elif block["type"] == "image_url":
+                length -= len(block["image_url"]["url"].partition(",")[2])
+    return length
+
+
 def request_body(protocol: str, model: str, messages: list[dict], tools: list[dict],
                  max_tokens: int, *, allow_tool_calls: bool = True,
                  include_stream_usage: bool = False) -> dict:
@@ -230,7 +245,7 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
             headers["x-api-key"] = api_key
     body = request_body(protocol, model, messages, tools, max_tokens, allow_tool_calls=allow_tool_calls,
                         include_stream_usage=include_stream_usage)
-    context_size = len(json.dumps(body, ensure_ascii=False))
+    context_size = context_length(body)
     if context_size > max_context:
         raise ProviderError(f"会话内容超出限制（{context_size}/{max_context} 字符）")
     deadline = deadline if deadline is not None else time.monotonic() + MAX_TOTAL_SECONDS
@@ -446,7 +461,7 @@ def request(client: httpx.Client, protocol: str, base_url: str, model: str,
                         "name": call["name"], "arguments": json.dumps(call["arguments"], ensure_ascii=False)}}
                     for call in parsed],
                     "anthropic_content": [anthropic_blocks[index] for index in sorted(anthropic_blocks)]}
-        result = Reply(text, parsed, continuation, usage)
+        result = Reply(text, parsed, continuation, usage, finish)
         if (not result.text and not result.calls) or len({call["id"] for call in parsed}) != len(parsed):
             raise ProviderError("模型响应格式无效")
         return result

@@ -19,6 +19,8 @@ from .pagination import fetch_rows
 
 def submission_digest(data: AgentTaskInput) -> str:
     payload = data.model_dump(mode="json", exclude={"request_id"})
+    if not data.attachments:
+        payload.pop("attachments")  # 兼容已有纯文本请求的幂等摘要。
     return sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -214,7 +216,8 @@ def stage_tool_result(session: Session, record: AIAgentTask, work: AIAgentWork, 
             or current.status not in ("running", "cancelling")):
         raise HTTPException(409, "任务执行段已失效")
     if proposal is not None:
-        if current.proposal_id is not None:
+        previous = session.get(AIProposal, current.proposal_id) if current.proposal_id else None
+        if previous is not None and previous.status != "confirmed":
             raise HTTPException(409, "任务已有待处理计划")
         session.add(AIProposal(session_id=current.session_id, **proposal))
         session.flush()

@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..ai_models import AIConnection, AIMessage, AIProposal, AISession, AIToolHistory
+from ..ai_models import AIAgentTask, AIConnection, AIMessage, AIMessageAttachment, AIProposal, AISession, AIToolHistory
 from ..inspection_models import InspectionAIReport, InspectionTask
 from ..models import utc_now
 from ..schemas.ai import ConnectionInput
@@ -118,6 +118,9 @@ def branch_session(session: Session, source: AISession, message_id: int, include
                                            in_flight=False, created_at=item.created_at) for item in prior],
                        proposals=[])
     session.add(branch)
+    for original, copied in zip(prior, branch.messages):
+        copied.attachments = [AIMessageAttachment(name=file.name, size=file.size, media_type=file.media_type,
+                                                  encrypted=file.encrypted) for file in original.attachments]
     session.flush()
     message_ids = {original.id: copied.id for original, copied in zip(prior, branch.messages)}
     # Tool calls belong to the user message, but occur after it and before its assistant reply.
@@ -141,6 +144,18 @@ def history(session: Session, session_id: str, *, before_message_id: int | None 
     if before_message_id is not None:
         query = query.where(AIToolHistory.message_id < before_message_id)
     return list(session.scalars(query.order_by(AIToolHistory.id)))
+
+
+def failed_topics(session: Session, session_id: str, before_message_id: int) -> list[AIToolHistory]:
+    """仅恢复原发送消息上已定位的主题，排除重答及替换后迁移的记录。"""
+    query = (select(AIToolHistory).join(AIAgentTask, AIToolHistory.agent_task_id == AIAgentTask.id)
+             .join(AIMessage, AIAgentTask.trigger_message_id == AIMessage.id).where(
+                 AIToolHistory.session_id == session_id, AIAgentTask.session_id == session_id,
+                 AIMessage.session_id == session_id, AIToolHistory.message_id == AIMessage.id,
+                 AIMessage.id < before_message_id, AIMessage.role == "user", AIMessage.status == "failed",
+                 AIAgentTask.mode == "send", AIAgentTask.status == "failed", AIAgentTask.goal == AIMessage.content,
+                 AIToolHistory.name == "set_investigation"))
+    return list(session.scalars(query))
 
 
 def messages(session: Session, session_id: str, *, before_message_id: int | None = None) -> list[AIMessage]:

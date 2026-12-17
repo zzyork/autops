@@ -1,12 +1,14 @@
 """直接执行查看命令，或执行用户已确认的非破坏性修改计划。"""
 
 import logging
+import shlex
 import threading
 import time
 from collections.abc import Callable
-from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from pathlib import PurePosixPath
+from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
@@ -138,6 +140,7 @@ class AIOperationManager:
 
     def readonly(self, session_id: str, data: OperationInput, hosts: list[dict], *,
                  save: Callable[[dict], None], cancel: threading.Event | None = None,
+                 can_dispatch: Callable[[], bool] | None = None,
                  deadline: float | None = None) -> dict:
         if any(validate_command(command.command)[0] != "read" for command in data.commands):
             raise HTTPException(422, "直接执行仅接受查看命令")
@@ -158,7 +161,7 @@ class AIOperationManager:
         try:
             # 派发前、步骤边界及完成后独立保存，后续模型失败不丢失执行事实。
             self.executor.submit(self._execute, plans, data, execution, secrets, cancel,
-                                 lambda: save(execution), deadline).result()
+                                 lambda: save(execution), deadline, can_dispatch, readonly=True).result()
             return {"name": data.name, "commands": [command.model_dump() for command in data.commands],
                     "execution": execution}
         finally:
@@ -190,7 +193,8 @@ class AIOperationManager:
 
     def _run_host(self, host: dict, plan: ConnectionPlan, data: OperationInput,
                   secrets: tuple[str, ...], cancel: threading.Event, save: Callable[[], None],
-                  deadline: float | None = None) -> None:
+                  deadline: float | None = None, can_dispatch: Callable[[], bool] | None = None,
+                  *, readonly: bool) -> None:
         host["status"] = "running"
         save()
 
@@ -199,6 +203,9 @@ class AIOperationManager:
                 raise RuntimeError("执行记录保存失败")
             if event.kind == "step_start":
                 self._check_plan(plan)
+                if can_dispatch is not None and not can_dispatch():
+                    cancel.set()
+                    return
                 host["steps"][event.step_index]["status"] = "running"
                 # 派发前落库；服务崩溃后对未取得退出码的步骤保守标记为未知，绝不重跑。
                 save()
@@ -214,8 +221,13 @@ class AIOperationManager:
             if cancel.is_set():
                 host["status"], host["error_code"] = "failed", "interrupted"
                 return
-            steps = [CommandStep(command.name, validate_command(command.command)[1], command.timeout_seconds)
-                     for command in data.commands]
+            steps = []
+            for command in data.commands:
+                _, normalized = validate_command(command.command)
+                # sudo 自身也可能返回 1，只有直接执行的 grep 能明确判定未匹配。
+                direct_grep = readonly and PurePosixPath(shlex.split(normalized)[0]).name == "grep"
+                steps.append(CommandStep(command.name, normalized, command.timeout_seconds,
+                                         success_exit_codes=(0, 1) if direct_grep else (0,)))
             remaining = deadline - time.monotonic() if deadline is not None else 900
             if remaining <= 0:
                 host["status"], host["error_code"] = "failed", "timeout"
@@ -249,14 +261,15 @@ class AIOperationManager:
 
     def _execute(self, plans: list[ConnectionPlan], data: OperationInput, execution: dict,
                  secrets: tuple[str, ...], cancel: threading.Event, save: Callable[[], None],
-                 deadline: float | None = None) -> None:
+                 deadline: float | None = None, can_dispatch: Callable[[], bool] | None = None,
+                 *, readonly: bool = False) -> None:
         execution["status"] = "running"
         save()
         for host, plan in zip(execution["hosts"], plans):
-            if cancel.is_set() or self.stopping.is_set():
+            if cancel.is_set() or self.stopping.is_set() or (can_dispatch is not None and not can_dispatch()):
                 execution["status"], execution["error_code"] = "interrupted", "interrupted"
                 break
-            self._run_host(host, plan, data, secrets, cancel, save, deadline)
+            self._run_host(host, plan, data, secrets, cancel, save, deadline, can_dispatch, readonly=readonly)
             save()
             if host["status"] != "succeeded":
                 execution["status"] = host["status"]
